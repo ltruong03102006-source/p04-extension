@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 4 Status:** The repository now includes **Phase 1 (Contracts)**, **Phase 2 (Persistent Storage & Identity)**, **Phase 3 (Collector Engine)**, and **Phase 4 (Processing Pipeline)**. Real websites are still out of scope; no Outbox, File Export, or Backend integration is implemented yet.
+> **Phase 5 Status:** The repository now includes **Phase 1 (Contracts)**, **Phase 2 (Persistent Storage & Identity)**, **Phase 3 (Collector Engine)**, **Phase 4 (Processing Pipeline)**, and **Phase 5 (Persistent Outbox & File Delivery)**. Real website adapters and Backend API Sink are not implemented yet.
 
 ## Architecture Overview
 
@@ -243,6 +243,34 @@ Phase 3 adds only the `alarms` permission alongside `sidePanel` to schedule wake
   - Evaluates pre-fetch decisions (`fetch` | `skip` | `conflict`) with bounded `revalidationIntervalMs` (default `1h`) so known records are never skipped permanently.
   - Refuses to advance checkpoints whenever a batch contains invalid records or unresolved conflicts.
   - Tracks `invalidCount` alongside `discovered`, `fetched`, `prefetchSkipped`, `inserted`, `updated`, `unchanged`, and `failed` in `collectionRuns` metrics.
+
+## Phase 5: Persistent Outbox & File Delivery
+
+### Database Migration (v2 → v3, non-destructive)
+
+Existing stores from Phases 2–4 remain intact. Schema v3 adds:
+
+| Object Store | Primary Key | Indexes | Purpose |
+| --- | --- | --- | --- |
+| `outbox` | `eventId` | `recordId`, `[recordId+recordVersion]`, `eventType`, `occurredAt`, `sourceId` | Immutable durable `CollectionEvent`s written atomically with records & versions |
+| `deliveries` | `[eventId+sinkId]` | `sinkId`, `status`, `batchId`, `nextRetryAt`, `leaseOwnerId` | Independent delivery state per sink (`pending`, `processing`, `delivered`, `failed`) |
+| `exportBatches` | `batchId` | `sinkId`, `status`, `createdAt`, `downloadId` | Export history and Chrome `downloadId` reconciliation state |
+
+### Permissions
+
+Phase 5 adds only the `downloads` permission (`["sidePanel", "alarms", "downloads"]`). Files are exported using UTF-8 base64 data URLs (MV3 Service Worker compatible, no `URL.createObjectURL`).
+
+### Guarantees & Export Modes
+
+- **Transactional Outbox:** `RecordPersistenceService` writes `records`, `recordIdentities`, `recordVersions`, and `outbox` inside the same `rw` transaction. Unchanged records never emit events.
+- **Deterministic Event IDs:** `evt_v1_<recordId>_v<recordVersion>`.
+- **Backfill:** `DexieOutboxRepository.backfillFromVersions()` backfills Phase 2–4 version history idempotently in bounded chunks without duplicates.
+- **Export Modes:**
+  - `incremental`: Exports events not yet confirmed `delivered` for `file-export`.
+  - `snapshot`: Paginates current `FinancialRecord`s without altering incremental delivery state.
+  - `replay`: Re-exports durable `CollectionEvent`s without altering incremental delivery state.
+- **Download Lifecycle Safety:** Events are marked `delivered` only when Chrome reports `state === 'complete'` (either immediately or via `browser.downloads.onChanged`). Cancelled/interrupted downloads remain retryable/failed.
+- **Backend Readiness:** `file-export` delivery never marks an event delivered for future sinks (e.g., `backend-api`). No records or events are deleted after file export.
 
 ## Roadmap
 

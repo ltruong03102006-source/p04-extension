@@ -42,6 +42,10 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 - `collectors/registry/` — `SourceRegistry` for registration, resolution, duplicate detection, and capability lookup.
 - `collectors/adapters/mock/` — Deterministic `MockSourceAdapter` and fixture data.
 - `delivery/contracts/` — `DataSink`, `DeliveryBatch`, `DeliveryResult`, and `SinkDeliveryState`.
+- `delivery/formatter/` — Deterministic JSON/JSONL formatters for `CollectionEvent`s and record snapshots.
+- `delivery/sinks/` — `FileExportSink` implementing `DataSink` via `FileDownloadPort`.
+- `delivery/dispatcher/` — `DeliveryDispatcher` coordinating incremental, retry, snapshot, replay, and sink-independent delivery state.
+- `infrastructure/delivery/` — `ChromeFileDownloader` using MV3-safe `browser.downloads` API and base64 data URLs.
 - `infrastructure/messaging/` — Typed IPC request/response schemas and sender validation.
 - `infrastructure/browser/` — Background message router and UI runtime client wrapping WXT `browser`.
 - `features/dashboard/` — Reusable UI components and `useSyncExternalStore`-based state.

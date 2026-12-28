@@ -8,10 +8,13 @@ import {
   useExtensionSnapshot,
 } from '@/features/dashboard/status-store';
 import {
+  backfillOutboxEvents,
+  exportNow,
   listPersistedRecords,
   listRecordVersions,
   pauseCollection,
   resumeCollection,
+  retryFailedDeliveries,
   runCollectionNow,
   runMockCollection,
   startCollection,
@@ -57,6 +60,12 @@ export const App = () => {
   const snapshot = useExtensionSnapshot();
   const [scenario, setScenario] = useState<MockScenarioParam>('initial');
   const [isCollecting, setIsCollecting] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'json' | 'jsonl'>('json');
+  const [exportMode, setExportMode] = useState<
+    'incremental' | 'snapshot' | 'replay'
+  >('incremental');
+  const [exportSourceFilter, setExportSourceFilter] = useState('');
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [mockResult, setMockResult] = useState<MockCollectionData | null>(null);
   const [persistedRecords, setPersistedRecords] = useState<
     readonly FinancialRecord[]
@@ -122,6 +131,61 @@ export const App = () => {
     await Promise.all([refreshExtensionState(), loadPersistedRecords()]);
   };
 
+  const handleExportNow = async (): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    setExportMessage(null);
+    const trimmedSource = exportSourceFilter.trim();
+    const response = await exportNow({
+      format: exportFormat,
+      mode: exportMode,
+      ...(trimmedSource.length > 0 ? { sourceId: trimmedSource } : {}),
+    });
+    setIsCollecting(false);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
+    setExportMessage(
+      response.data.exportedCount > 0
+        ? `Exported ${response.data.exportedCount} item(s) (${exportMode} / ${exportFormat}).`
+        : 'No eligible items to export.',
+    );
+    await refreshExtensionState();
+  };
+
+  const handleRetryFailed = async (): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    setExportMessage(null);
+    const response = await retryFailedDeliveries(exportFormat);
+    setIsCollecting(false);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
+    setExportMessage(
+      `Retry processed ${response.data.exportedCount} failed event(s).`,
+    );
+    await refreshExtensionState();
+  };
+
+  const handleBackfill = async (): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    setExportMessage(null);
+    const response = await backfillOutboxEvents();
+    setIsCollecting(false);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
+    setExportMessage(
+      `Backfill scanned ${response.data.scanned}, created ${response.data.created}, skipped ${response.data.skipped}.`,
+    );
+    await refreshExtensionState();
+  };
+
   const storageError = snapshot.storageStatus?.error ?? null;
   const estimateText = snapshot.storageStats?.estimate.supported
     ? `${formatBytes(snapshot.storageStats.estimate.usageBytes)} / ${formatBytes(snapshot.storageStats.estimate.quotaBytes)}`
@@ -135,7 +199,7 @@ export const App = () => {
             {snapshot.systemStatus?.name ?? APP_NAME}
           </h1>
           <p className="panel-subtitle">
-            Phase 3 Collector Engine &middot; v
+            Phase 5 Outbox &amp; Delivery &middot; v
             {snapshot.systemStatus?.version ?? APP_VERSION}
           </p>
         </div>
@@ -357,6 +421,147 @@ export const App = () => {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="section" aria-labelledby="export-heading">
+        <h2 id="export-heading" className="section-title">
+          Export Manager
+        </h2>
+        <dl className="overview-grid">
+          <div className="overview-item">
+            <dt>Total Records</dt>
+            <dd>{snapshot.deliveryOverview?.totalRecords ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Total Events</dt>
+            <dd>{snapshot.deliveryOverview?.totalEvents ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Pending / Processing</dt>
+            <dd>
+              {snapshot.deliveryOverview?.pendingCount ?? 0} /{' '}
+              {snapshot.deliveryOverview?.processingCount ?? 0}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Delivered / Failed</dt>
+            <dd>
+              {snapshot.deliveryOverview?.deliveredCount ?? 0} /{' '}
+              {snapshot.deliveryOverview?.failedCount ?? 0}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Last Export</dt>
+            <dd className="mono-text">
+              {snapshot.deliveryOverview?.lastExportAt ?? 'None'}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="scenario-controls">
+          <select
+            aria-label="Export format"
+            className="scenario-select"
+            value={exportFormat}
+            onChange={(event) => {
+              setExportFormat(
+                event.target.value === 'jsonl' ? 'jsonl' : 'json',
+              );
+            }}
+          >
+            <option value="json">JSON</option>
+            <option value="jsonl">JSONL</option>
+          </select>
+          <select
+            aria-label="Export mode"
+            className="scenario-select"
+            value={exportMode}
+            onChange={(event) => {
+              const value = event.target.value;
+              setExportMode(
+                value === 'snapshot' || value === 'replay'
+                  ? value
+                  : 'incremental',
+              );
+            }}
+          >
+            <option value="incremental">Incremental</option>
+            <option value="snapshot">Full Snapshot</option>
+            <option value="replay">Replay Events</option>
+          </select>
+          <input
+            type="text"
+            aria-label="Source filter"
+            className="scenario-select"
+            placeholder="Source filter (optional)"
+            value={exportSourceFilter}
+            onChange={(event) => {
+              setExportSourceFilter(event.target.value);
+            }}
+          />
+        </div>
+
+        <div className="scenario-controls">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleExportNow();
+            }}
+          >
+            Export Now
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleRetryFailed();
+            }}
+          >
+            Retry Failed
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleBackfill();
+            }}
+          >
+            Backfill Events
+          </button>
+        </div>
+
+        {exportMessage && <p className="mock-notice">{exportMessage}</p>}
+
+        {snapshot.deliveryOverview &&
+          snapshot.deliveryOverview.recentBatches.length > 0 && (
+            <ul className="record-list">
+              {snapshot.deliveryOverview.recentBatches.map((batch) => (
+                <li key={batch.batchId} className="record-card">
+                  <div className="record-header">
+                    <strong>
+                      {batch.mode} &middot; {batch.format.toUpperCase()}
+                    </strong>
+                    <span className="version-pill">{batch.status}</span>
+                  </div>
+                  <div className="record-meta">
+                    <span>
+                      Batch: {batch.batchId} &middot; Count: {batch.recordCount}
+                    </span>
+                    <span>
+                      Download ID: {batch.downloadId ?? 'null'} &middot;{' '}
+                      {batch.createdAt}
+                    </span>
+                    {batch.filename && <span>File: {batch.filename}</span>}
+                    {batch.error && <span>Error: {batch.error.message}</span>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
       </section>
 
       <section className="section" aria-labelledby="storage-heading">

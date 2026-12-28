@@ -122,3 +122,52 @@ export interface CollectionRunEntity {
   readonly error: StructuredError | null;
   readonly leaseGeneration: number;
 }
+
+export interface OutboxEventEntity {
+  readonly eventId: string;
+  readonly schemaVersion: number;
+  readonly eventType: 'record.created' | 'record.updated';
+  readonly recordId: string;
+  readonly recordVersion: number;
+  readonly sourceId: string;
+  readonly contentType: ContentType;
+  readonly occurredAt: string;
+  readonly payload: FinancialRecord;
+}
+
+export type DeliveryStateStatusEntity =
+  | 'pending'
+  | 'processing'
+  | 'delivered'
+  | 'failed';
+
+export interface DeliveryStateEntity {
+  readonly eventId: string;
+  readonly sinkId: string;
+  readonly status: DeliveryStateStatusEntity;
+  readonly batchId: string | null;
+  readonly attempt: number;
+  readonly nextRetryAt: string | null;
+  readonly leaseOwnerId: string | null;
+  readonly leaseExpiresAt: string | null;
+  readonly lastError: StructuredError | null;
+  readonly updatedAt: string;
+}
+
+export type ExportFormatEntity = 'json' | 'jsonl';
+export type ExportModeEntity = 'incremental' | 'snapshot' | 'replay';
+
+export interface ExportBatchEntity {
+  readonly batchId: string;
+  readonly sinkId: string;
+  readonly format: ExportFormatEntity;
+  readonly mode: ExportModeEntity;
+  readonly status: DeliveryStateStatusEntity;
+  readonly eventIds: readonly string[];
+  readonly recordCount: number;
+  readonly downloadId: number | null;
+  readonly filename: string | null;
+  readonly error: StructuredError | null;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}

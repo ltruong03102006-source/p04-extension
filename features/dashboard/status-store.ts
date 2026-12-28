@@ -4,12 +4,14 @@ import type { SourceDescriptor } from '@/collectors/contracts';
 import type {
   CollectionEngineStatusData,
   CollectionRunItem,
+  DeliveryOverviewData,
   StorageStatisticsData,
   StorageStatusData,
   SystemStatusData,
 } from '@/infrastructure/messaging';
 import {
   getCollectionStatus,
+  getDeliveryOverview,
   getStorageStatistics,
   getStorageStatus,
   getSystemStatus,
@@ -25,6 +27,7 @@ export interface ExtensionSnapshot {
   readonly storageStats: StorageStatisticsData | null;
   readonly engineStatus: CollectionEngineStatusData | null;
   readonly recentRuns: readonly CollectionRunItem[];
+  readonly deliveryOverview: DeliveryOverviewData | null;
   readonly error: StructuredError | null;
 }
 
@@ -36,6 +39,7 @@ const initialSnapshot: ExtensionSnapshot = {
   storageStats: null,
   engineStatus: null,
   recentRuns: [],
+  deliveryOverview: null,
   error: null,
 };
 
@@ -65,13 +69,19 @@ export const refreshExtensionState = async (): Promise<void> => {
   const storageReady =
     storageStatusResponse.ok && storageStatusResponse.data.ready;
 
-  const [statsResponse, engineStatusResponse, runsResponse] = storageReady
+  const [
+    statsResponse,
+    engineStatusResponse,
+    runsResponse,
+    deliveryResponse,
+  ] = storageReady
     ? await Promise.all([
         getStorageStatistics(),
         getCollectionStatus(),
         listCollectionRuns(10),
+        getDeliveryOverview(),
       ])
-    : [null, null, null];
+    : [null, null, null, null];
 
   inFlight = false;
 
@@ -105,6 +115,10 @@ export const refreshExtensionState = async (): Promise<void> => {
       : null;
   const recentRuns =
     runsResponse !== null && runsResponse.ok ? runsResponse.data.runs : [];
+  const deliveryOverview =
+    deliveryResponse !== null && deliveryResponse.ok
+      ? deliveryResponse.data
+      : null;
 
   emit({
     phase: 'ready',
@@ -114,6 +128,7 @@ export const refreshExtensionState = async (): Promise<void> => {
     storageStats,
     engineStatus,
     recentRuns,
+    deliveryOverview,
     error: storageStatusResponse.ok
       ? statsResponse !== null && !statsResponse.ok
         ? statsResponse.error

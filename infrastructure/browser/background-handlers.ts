@@ -3,12 +3,14 @@ import { createStructuredError, createValidationError } from '@/core/errors';
 import { buildMockScenarioRecords } from '@/collectors/adapters/mock';
 import type { CollectionLifecycleManager } from '@/collectors/orchestrator';
 import { SourceRegistry, SourceRegistryError } from '@/collectors/registry';
+import type { DeliveryDispatcher } from '@/delivery/dispatcher';
 import {
   DATABASE_NAME,
   DATABASE_SCHEMA_VERSION,
   PersistenceError,
   mapToPersistenceError,
   toRecordSnapshot,
+  type DexieOutboxRepository,
   type FinancialRecordRepository,
   type PersistRecordInput,
   type RecordPersistencePort,
@@ -27,8 +29,11 @@ import {
   createSuccessResponse,
   isTrustedExtensionSender,
   runtimeMessageSchema,
+  type BackfillOutboxData,
   type CollectionEngineStatusData,
   type CollectionRunsData,
+  type DeliveryOverviewData,
+  type ExportOperationData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -52,7 +57,15 @@ export type AnyMessageResponse = MessageResponse<
   | ListRecordVersionsData
   | CollectionEngineStatusData
   | CollectionRunsData
+  | DeliveryOverviewData
+  | ExportOperationData
+  | BackfillOutboxData
 >;
+
+export interface DeliveryHandlerDependencies {
+  readonly dispatcher: DeliveryDispatcher;
+  readonly outboxRepository: DexieOutboxRepository;
+}
 
 export interface PersistenceHandlerDependencies {
   readonly databaseName?: string;
@@ -68,6 +81,7 @@ export interface MessageRouterDependencies {
   readonly extensionId: string | undefined;
   readonly persistence?: PersistenceHandlerDependencies;
   readonly lifecycle?: CollectionLifecycleManager;
+  readonly delivery?: DeliveryHandlerDependencies;
   readonly now?: () => string;
 }
 
@@ -102,6 +116,21 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
       );
     }
     return deps.lifecycle;
+  };
+
+  const requireDelivery = async (): Promise<DeliveryHandlerDependencies> => {
+    await requirePersistence();
+    if (!deps.delivery) {
+      throw new PersistenceError(
+        createStructuredError({
+          code: 'DELIVERY_NOT_CONFIGURED',
+          category: 'INTERNAL_ERROR',
+          message: 'Delivery dispatcher is not configured.',
+          retryable: false,
+        }),
+      );
+    }
+    return deps.delivery;
   };
 
   return async (
@@ -346,6 +375,124 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
             ...status,
             sources: [...status.sources],
           };
+          return createSuccessResponse(data);
+        }
+
+        case 'delivery.get_overview': {
+          const delivery = await requireDelivery();
+          const overview = await delivery.dispatcher.getOverview();
+          const data: DeliveryOverviewData = {
+            sinkId: overview.sinkId,
+            totalRecords: overview.totalRecords,
+            totalEvents: overview.totalEvents,
+            pendingCount: overview.pendingCount,
+            processingCount: overview.processingCount,
+            deliveredCount: overview.deliveredCount,
+            failedCount: overview.failedCount,
+            lastExportAt: overview.lastExportAt,
+            recentBatches: overview.recentBatches.map((batch) => ({
+              batchId: batch.batchId,
+              sinkId: batch.sinkId,
+              format: batch.format,
+              mode: batch.mode,
+              status: batch.status,
+              recordCount: batch.recordCount,
+              downloadId: batch.downloadId,
+              filename: batch.filename,
+              error: batch.error,
+              createdAt: batch.createdAt,
+              completedAt: batch.completedAt,
+            })),
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'delivery.export_now': {
+          const delivery = await requireDelivery();
+          const filter = {
+            ...(message.payload.sourceId !== undefined
+              ? { sourceId: message.payload.sourceId }
+              : {}),
+            ...(message.payload.contentType !== undefined
+              ? { contentType: message.payload.contentType }
+              : {}),
+            ...(message.payload.fromDate !== undefined
+              ? { fromDate: message.payload.fromDate }
+              : {}),
+            ...(message.payload.toDate !== undefined
+              ? { toDate: message.payload.toDate }
+              : {}),
+          };
+          const outcome =
+            message.payload.mode === 'snapshot'
+              ? await delivery.dispatcher.exportSnapshot({
+                  format: message.payload.format,
+                  filter,
+                })
+              : message.payload.mode === 'replay'
+                ? await delivery.dispatcher.replayEvents({
+                    format: message.payload.format,
+                    filter,
+                  })
+                : await delivery.dispatcher.exportIncremental({
+                    format: message.payload.format,
+                    filter,
+                  });
+
+          const data: ExportOperationData = {
+            exportedCount: outcome.exportedCount,
+            batch: outcome.batch
+              ? {
+                  batchId: outcome.batch.batchId,
+                  sinkId: outcome.batch.sinkId,
+                  format: outcome.batch.format,
+                  mode: outcome.batch.mode,
+                  status: outcome.batch.status,
+                  recordCount: outcome.batch.recordCount,
+                  downloadId: outcome.batch.downloadId,
+                  filename: outcome.batch.filename,
+                  error: outcome.batch.error,
+                  createdAt: outcome.batch.createdAt,
+                  completedAt: outcome.batch.completedAt,
+                }
+              : null,
+            error: outcome.error,
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'delivery.retry_failed': {
+          const delivery = await requireDelivery();
+          const outcome = await delivery.dispatcher.exportIncremental({
+            format: message.payload.format,
+            onlyFailed: true,
+          });
+          const data: ExportOperationData = {
+            exportedCount: outcome.exportedCount,
+            batch: outcome.batch
+              ? {
+                  batchId: outcome.batch.batchId,
+                  sinkId: outcome.batch.sinkId,
+                  format: outcome.batch.format,
+                  mode: outcome.batch.mode,
+                  status: outcome.batch.status,
+                  recordCount: outcome.batch.recordCount,
+                  downloadId: outcome.batch.downloadId,
+                  filename: outcome.batch.filename,
+                  error: outcome.batch.error,
+                  createdAt: outcome.batch.createdAt,
+                  completedAt: outcome.batch.completedAt,
+                }
+              : null,
+            error: outcome.error,
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'delivery.backfill_outbox': {
+          const delivery = await requireDelivery();
+          const result = await delivery.outboxRepository.backfillFromVersions();
+          const data: BackfillOutboxData = result;
           return createSuccessResponse(data);
         }
 

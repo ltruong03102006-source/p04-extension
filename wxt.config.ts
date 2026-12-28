@@ -1,0 +1,21 @@
+import { fileURLToPath, URL } from 'node:url';
+import { defineConfig } from 'wxt';
+
+const rootDir = fileURLToPath(new URL('.', import.meta.url));
+
+export default defineConfig({
+  modules: ['@wxt-dev/module-react'],
+  manifest: {
+    name: 'Financial Data Collector',
+    description: 'Local-first financial data collector extension foundation.',
+    version: '0.1.0',
+    permissions: ['sidePanel'],
+  },
+  vite: () => ({
+    resolve: {
+      alias: {
+        '@': rootDir,
+      },
+    },
+  }),
+});

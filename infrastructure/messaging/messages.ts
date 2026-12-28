@@ -93,6 +93,114 @@ export const listRecordVersionsRequestSchema = z
   })
   .strict();
 
+export const startCollectionRequestSchema = z
+  .object({
+    type: z.literal('collection.start'),
+  })
+  .strict();
+
+export const stopCollectionRequestSchema = z
+  .object({
+    type: z.literal('collection.stop'),
+  })
+  .strict();
+
+export const pauseCollectionRequestSchema = z
+  .object({
+    type: z.literal('collection.pause'),
+  })
+  .strict();
+
+export const resumeCollectionRequestSchema = z
+  .object({
+    type: z.literal('collection.resume'),
+  })
+  .strict();
+
+export const runCollectionNowRequestSchema = z
+  .object({
+    type: z.literal('collection.run_now'),
+    payload: z
+      .object({
+        sourceId: sourceIdSchema.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const getCollectionStatusRequestSchema = z
+  .object({
+    type: z.literal('collection.get_status'),
+  })
+  .strict();
+
+export const getCollectionRunsRequestSchema = z
+  .object({
+    type: z.literal('collection.get_runs'),
+    payload: z
+      .object({
+        limit: z.number().int().positive().max(100).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const updateSourceConfigRequestSchema = z
+  .object({
+    type: z.literal('sources.update_config'),
+    payload: z
+      .object({
+        sourceId: sourceIdSchema,
+        enabled: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const exportFormatSchema = z.enum(['json', 'jsonl']);
+export const exportModeSchema = z.enum(['incremental', 'snapshot', 'replay']);
+
+export const getDeliveryOverviewRequestSchema = z
+  .object({
+    type: z.literal('delivery.get_overview'),
+  })
+  .strict();
+
+export const exportNowRequestSchema = z
+  .object({
+    type: z.literal('delivery.export_now'),
+    payload: z
+      .object({
+        format: exportFormatSchema,
+        mode: exportModeSchema,
+        sourceId: sourceIdSchema.optional(),
+        contentType: contentTypeSchema.optional(),
+        fromDate: isoUtcTimestampSchema.optional(),
+        toDate: isoUtcTimestampSchema.optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const retryFailedDeliveriesRequestSchema = z
+  .object({
+    type: z.literal('delivery.retry_failed'),
+    payload: z
+      .object({
+        format: exportFormatSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
+export const backfillOutboxRequestSchema = z
+  .object({
+    type: z.literal('delivery.backfill_outbox'),
+  })
+  .strict();
+
 export const runtimeMessageSchema = z.discriminatedUnion('type', [
   getSystemStatusRequestSchema,
   listSourcesRequestSchema,
@@ -102,6 +210,18 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   listRecordsRequestSchema,
   getRecordRequestSchema,
   listRecordVersionsRequestSchema,
+  startCollectionRequestSchema,
+  stopCollectionRequestSchema,
+  pauseCollectionRequestSchema,
+  resumeCollectionRequestSchema,
+  runCollectionNowRequestSchema,
+  getCollectionStatusRequestSchema,
+  getCollectionRunsRequestSchema,
+  updateSourceConfigRequestSchema,
+  getDeliveryOverviewRequestSchema,
+  exportNowRequestSchema,
+  retryFailedDeliveriesRequestSchema,
+  backfillOutboxRequestSchema,
 ]);
 
 export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
@@ -233,6 +353,147 @@ export const listRecordVersionsDataSchema = z
 export type ListRecordVersionsData = z.infer<
   typeof listRecordVersionsDataSchema
 >;
+
+export const engineSourceStateSchema = z
+  .object({
+    sourceId: sourceIdSchema,
+    scopeId: z.string().min(1),
+    enabled: z.boolean(),
+    status: z.string().min(1),
+    nextRunAt: isoUtcTimestampSchema.nullable(),
+    cooldownUntil: isoUtcTimestampSchema.nullable(),
+    lastRunAt: isoUtcTimestampSchema.nullable(),
+    lastSuccessfulRunAt: isoUtcTimestampSchema.nullable(),
+    retryAttempt: z.number().int().nonnegative(),
+    consecutiveFailures: z.number().int().nonnegative(),
+    catchUpIncomplete: z.boolean(),
+    lastError: structuredErrorSchema.nullable(),
+  })
+  .strict();
+
+export const collectionEngineStatusDataSchema = z
+  .object({
+    desiredState: z.enum(['running', 'paused', 'stopped']),
+    runtimeStatus: collectionStatusSchema,
+    activeJobCount: z.number().int().nonnegative(),
+    nextScheduledAt: isoUtcTimestampSchema.nullable(),
+    sources: z.array(engineSourceStateSchema),
+  })
+  .strict();
+
+export type CollectionEngineStatusData = z.infer<
+  typeof collectionEngineStatusDataSchema
+>;
+
+export const collectionRunItemSchema = z
+  .object({
+    runId: z.string().min(1),
+    sourceId: sourceIdSchema,
+    scopeId: z.string().min(1),
+    mode: z.enum(['initial', 'incremental', 'catch-up']),
+    trigger: z.enum([
+      'user_start',
+      'user_resume',
+      'manual_run',
+      'scheduled_alarm',
+      'browser_startup',
+      'recovery',
+    ]),
+    status: z.enum([
+      'pending',
+      'running',
+      'completed',
+      'failed',
+      'cancelled',
+      'interrupted',
+    ]),
+    attempt: z.number().int().positive(),
+    startedAt: isoUtcTimestampSchema,
+    completedAt: isoUtcTimestampSchema.nullable(),
+    metrics: z
+      .object({
+        discoveredCount: z.number().int().nonnegative(),
+        fetchedCount: z.number().int().nonnegative(),
+        insertedCount: z.number().int().nonnegative(),
+        updatedCount: z.number().int().nonnegative(),
+        unchangedCount: z.number().int().nonnegative(),
+        prefetchSkippedCount: z.number().int().nonnegative(),
+        invalidCount: z.number().int().nonnegative(),
+        failedCount: z.number().int().nonnegative(),
+        requestCount: z.number().int().nonnegative(),
+        retryCount: z.number().int().nonnegative(),
+        durationMs: z.number().int().nonnegative(),
+        checkpointCommitted: z.boolean(),
+        catchUpIncomplete: z.boolean(),
+      })
+      .strict(),
+    error: structuredErrorSchema.nullable(),
+  })
+  .strict();
+
+export type CollectionRunItem = z.infer<typeof collectionRunItemSchema>;
+
+export const collectionRunsDataSchema = z
+  .object({
+    runs: z.array(collectionRunItemSchema),
+  })
+  .strict();
+
+export type CollectionRunsData = z.infer<typeof collectionRunsDataSchema>;
+
+export const exportBatchItemSchema = z
+  .object({
+    batchId: z.string().min(1),
+    sinkId: z.string().min(1),
+    format: exportFormatSchema,
+    mode: exportModeSchema,
+    status: z.enum(['pending', 'processing', 'delivered', 'failed']),
+    recordCount: z.number().int().nonnegative(),
+    downloadId: z.number().int().nullable(),
+    filename: z.string().nullable(),
+    error: structuredErrorSchema.nullable(),
+    createdAt: isoUtcTimestampSchema,
+    completedAt: isoUtcTimestampSchema.nullable(),
+  })
+  .strict();
+
+export type ExportBatchItem = z.infer<typeof exportBatchItemSchema>;
+
+export const deliveryOverviewDataSchema = z
+  .object({
+    sinkId: z.string().min(1),
+    totalRecords: z.number().int().nonnegative(),
+    totalEvents: z.number().int().nonnegative(),
+    pendingCount: z.number().int().nonnegative(),
+    processingCount: z.number().int().nonnegative(),
+    deliveredCount: z.number().int().nonnegative(),
+    failedCount: z.number().int().nonnegative(),
+    lastExportAt: isoUtcTimestampSchema.nullable(),
+    recentBatches: z.array(exportBatchItemSchema),
+  })
+  .strict();
+
+export type DeliveryOverviewData = z.infer<typeof deliveryOverviewDataSchema>;
+
+export const exportOperationDataSchema = z
+  .object({
+    exportedCount: z.number().int().nonnegative(),
+    batch: exportBatchItemSchema.nullable(),
+    error: structuredErrorSchema.nullable(),
+  })
+  .strict();
+
+export type ExportOperationData = z.infer<typeof exportOperationDataSchema>;
+
+export const backfillOutboxDataSchema = z
+  .object({
+    scanned: z.number().int().nonnegative(),
+    created: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type BackfillOutboxData = z.infer<typeof backfillOutboxDataSchema>;
 
 export const createSuccessResponseSchema = <T extends z.ZodType>(
   dataSchema: T,

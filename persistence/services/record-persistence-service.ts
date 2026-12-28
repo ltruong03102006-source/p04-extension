@@ -5,6 +5,7 @@ import {
   type SourceItemReference,
 } from '@/core/contracts';
 import { createValidationError } from '@/core/errors';
+import { createCollectionEvent } from '@/core/events';
 import {
   computeContentHash,
   resolveRecordIdentity,
@@ -26,6 +27,7 @@ import {
 import { DEFAULT_BATCH_CHUNK_SIZE } from '../database/database-config';
 import type { FinancialCollectorDatabase } from '../database/database';
 import type {
+  OutboxEventEntity,
   RecordEntity,
   RecordIdentityEntity,
   RecordVersionEntity,
@@ -258,16 +260,36 @@ export class RecordPersistenceService implements RecordPersistencePort {
         version: 1,
         metadata: input.metadata,
       };
+      const snapshot = toRecordSnapshot(entity);
       const versionSnapshot: RecordVersionEntity = {
         recordId: entity.id,
         version: 1,
         contentHash,
-        snapshot: toRecordSnapshot(entity),
+        snapshot,
         recordedAt: input.collectedAt,
+      };
+      const event = createCollectionEvent({
+        eventType: 'record.created',
+        recordId: entity.id,
+        recordVersion: 1,
+        occurredAt: input.collectedAt,
+        payload: snapshot,
+      });
+      const outboxEntity: OutboxEventEntity = {
+        eventId: event.eventId,
+        schemaVersion: event.schemaVersion,
+        eventType: event.eventType,
+        recordId: event.recordId,
+        recordVersion: event.recordVersion,
+        sourceId: entity.sourceId,
+        contentType: entity.type,
+        occurredAt: event.occurredAt,
+        payload: event.payload,
       };
       await this.db.records.add(entity);
       await registerMissingAliases(entity.id);
       await this.db.recordVersions.add(versionSnapshot);
+      await this.db.outbox.add(outboxEntity);
 
       return {
         action: 'inserted',
@@ -334,16 +356,36 @@ export class RecordPersistenceService implements RecordPersistencePort {
       metadata: input.metadata,
     };
 
+    const updatedSnapshot = toRecordSnapshot(updatedEntity);
     const nextSnapshot: RecordVersionEntity = {
       recordId: updatedEntity.id,
       version: nextVersion,
       contentHash,
-      snapshot: toRecordSnapshot(updatedEntity),
+      snapshot: updatedSnapshot,
       recordedAt: input.collectedAt,
+    };
+    const updateEvent = createCollectionEvent({
+      eventType: 'record.updated',
+      recordId: updatedEntity.id,
+      recordVersion: nextVersion,
+      occurredAt: input.collectedAt,
+      payload: updatedSnapshot,
+    });
+    const updateOutboxEntity: OutboxEventEntity = {
+      eventId: updateEvent.eventId,
+      schemaVersion: updateEvent.schemaVersion,
+      eventType: updateEvent.eventType,
+      recordId: updateEvent.recordId,
+      recordVersion: updateEvent.recordVersion,
+      sourceId: updatedEntity.sourceId,
+      contentType: updatedEntity.type,
+      occurredAt: updateEvent.occurredAt,
+      payload: updateEvent.payload,
     };
 
     await this.db.records.put(updatedEntity);
     await this.db.recordVersions.add(nextSnapshot);
+    await this.db.outbox.add(updateOutboxEntity);
 
     return {
       action: 'updated',
@@ -358,7 +400,12 @@ export class RecordPersistenceService implements RecordPersistencePort {
       const prepared = await this.prepareRecord(input);
       return await this.db.transaction(
         'rw',
-        [this.db.records, this.db.recordIdentities, this.db.recordVersions],
+        [
+          this.db.records,
+          this.db.recordIdentities,
+          this.db.recordVersions,
+          this.db.outbox,
+        ],
         async () => this.applyPreparedInTransaction(prepared),
       );
     } catch (error) {
@@ -418,7 +465,12 @@ export class RecordPersistenceService implements RecordPersistencePort {
       try {
         const atomicResults = await this.db.transaction(
           'rw',
-          [this.db.records, this.db.recordIdentities, this.db.recordVersions],
+          [
+            this.db.records,
+            this.db.recordIdentities,
+            this.db.recordVersions,
+            this.db.outbox,
+          ],
           async () => {
             const committed: PersistenceResult[] = [];
             for (const prepared of preparedItems) {
@@ -443,7 +495,12 @@ export class RecordPersistenceService implements RecordPersistencePort {
         try {
           const chunkResults = await this.db.transaction(
             'rw',
-            [this.db.records, this.db.recordIdentities, this.db.recordVersions],
+            [
+              this.db.records,
+              this.db.recordIdentities,
+              this.db.recordVersions,
+              this.db.outbox,
+            ],
             async () => {
               const committed: PersistenceResult[] = [];
               for (const prepared of chunk) {
@@ -482,6 +539,10 @@ export class RecordPersistenceService implements RecordPersistencePort {
   async persistWithCheckpoint(
     inputs: readonly PersistRecordInput[],
     checkpoint: CollectionCheckpoint,
+    ownershipGuard?: {
+      readonly ownerId: string;
+      readonly generation: number;
+    },
   ): Promise<BatchPersistenceResult> {
     try {
       const preparedItems: PreparedPersistRecord[] = [];
@@ -496,9 +557,29 @@ export class RecordPersistenceService implements RecordPersistencePort {
           this.db.records,
           this.db.recordIdentities,
           this.db.recordVersions,
+          this.db.outbox,
           this.db.checkpoints,
+          this.db.sourceStates,
         ],
         async () => {
+          if (ownershipGuard) {
+            const state = await this.db.sourceStates.get([
+              checkpoint.sourceId,
+              checkpoint.scopeId,
+            ]);
+            if (
+              !state ||
+              state.leaseOwnerId !== ownershipGuard.ownerId ||
+              state.leaseGeneration !== ownershipGuard.generation
+            ) {
+              throw createPersistenceError(
+                'STALE_LEASE_OWNERSHIP',
+                'STORAGE_ERROR',
+                'Job lost execution ownership before committing checkpoint.',
+                { sourceId: checkpoint.sourceId },
+              );
+            }
+          }
           const results: PersistenceResult[] = [];
           for (const prepared of preparedItems) {
             results.push(await this.applyPreparedInTransaction(prepared));

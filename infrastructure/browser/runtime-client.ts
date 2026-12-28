@@ -3,9 +3,14 @@ import { z } from 'zod';
 import { createStructuredError, createValidationError } from '@/core/errors';
 import type { ContentType } from '@/core/contracts';
 import {
+  backfillOutboxDataSchema,
+  collectionEngineStatusDataSchema,
+  collectionRunsDataSchema,
   createErrorResponse,
   createSuccessResponseSchema,
+  deliveryOverviewDataSchema,
   errorResponseSchema,
+  exportOperationDataSchema,
   getRecordDataSchema,
   listRecordVersionsDataSchema,
   listRecordsDataSchema,
@@ -14,6 +19,11 @@ import {
   storageStatisticsDataSchema,
   storageStatusDataSchema,
   systemStatusDataSchema,
+  type BackfillOutboxData,
+  type CollectionEngineStatusData,
+  type CollectionRunsData,
+  type DeliveryOverviewData,
+  type ExportOperationData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -106,6 +116,124 @@ export const listRecordVersions = (
   sendTypedMessage(
     { type: 'records.list_versions', payload: { recordId } },
     listRecordVersionsDataSchema,
+  );
+
+export const startCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.start' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const stopCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.stop' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const pauseCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.pause' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const resumeCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.resume' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const runCollectionNow = (
+  sourceId?: string,
+): Promise<MessageResponse<CollectionEngineStatusData>> =>
+  sendTypedMessage(
+    sourceId !== undefined
+      ? { type: 'collection.run_now', payload: { sourceId } }
+      : { type: 'collection.run_now' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const getCollectionStatus = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.get_status' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const listCollectionRuns = (
+  limit?: number,
+): Promise<MessageResponse<CollectionRunsData>> =>
+  sendTypedMessage(
+    limit !== undefined
+      ? { type: 'collection.get_runs', payload: { limit } }
+      : { type: 'collection.get_runs' },
+    collectionRunsDataSchema,
+  );
+
+export const updateSourceEnabled = (
+  sourceId: string,
+  enabled: boolean,
+): Promise<MessageResponse<CollectionEngineStatusData>> =>
+  sendTypedMessage(
+    { type: 'sources.update_config', payload: { sourceId, enabled } },
+    collectionEngineStatusDataSchema,
+  );
+
+export const getDeliveryOverview = (): Promise<
+  MessageResponse<DeliveryOverviewData>
+> =>
+  sendTypedMessage(
+    { type: 'delivery.get_overview' },
+    deliveryOverviewDataSchema,
+  );
+
+export const exportNow = (params: {
+  readonly format: 'json' | 'jsonl';
+  readonly mode: 'incremental' | 'snapshot' | 'replay';
+  readonly sourceId?: string;
+  readonly contentType?: ContentType;
+  readonly fromDate?: string;
+  readonly toDate?: string;
+}): Promise<MessageResponse<ExportOperationData>> =>
+  sendTypedMessage(
+    {
+      type: 'delivery.export_now',
+      payload: {
+        format: params.format,
+        mode: params.mode,
+        ...(params.sourceId !== undefined ? { sourceId: params.sourceId } : {}),
+        ...(params.contentType !== undefined
+          ? { contentType: params.contentType }
+          : {}),
+        ...(params.fromDate !== undefined ? { fromDate: params.fromDate } : {}),
+        ...(params.toDate !== undefined ? { toDate: params.toDate } : {}),
+      },
+    },
+    exportOperationDataSchema,
+  );
+
+export const retryFailedDeliveries = (
+  format: 'json' | 'jsonl',
+): Promise<MessageResponse<ExportOperationData>> =>
+  sendTypedMessage(
+    { type: 'delivery.retry_failed', payload: { format } },
+    exportOperationDataSchema,
+  );
+
+export const backfillOutboxEvents = (): Promise<
+  MessageResponse<BackfillOutboxData>
+> =>
+  sendTypedMessage(
+    { type: 'delivery.backfill_outbox' },
+    backfillOutboxDataSchema,
   );
 
 export interface RunMockCollectionOptions {

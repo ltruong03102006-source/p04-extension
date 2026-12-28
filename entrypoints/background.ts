@@ -1,18 +1,42 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { MockSourceAdapter } from '@/collectors/adapters/mock';
+import { ConcurrencyManager } from '@/collectors/concurrency';
+import {
+  CollectionLifecycleManager,
+  CollectionOrchestrator,
+} from '@/collectors/orchestrator';
+import { DEFAULT_COLLECTION_CONFIG } from '@/collectors/policies';
+import { SourceRateLimiter } from '@/collectors/rate-limit';
 import { SourceRegistry } from '@/collectors/registry';
+import { CollectionScheduler } from '@/collectors/scheduler';
+import { SourceWorker } from '@/collectors/workers';
+import { DeliveryDispatcher } from '@/delivery/dispatcher';
+import { FileExportSink } from '@/delivery/sinks';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
+import { ChromeFileDownloader } from '@/infrastructure/delivery';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
+import {
+  COLLECTION_ALARM_NAME,
+  ChromeAlarmScheduler,
+} from '@/infrastructure/scheduling';
 import {
   DATABASE_NAME,
   DATABASE_SCHEMA_VERSION,
+  DexieCheckpointRepository,
+  DexieCollectionRunRepository,
+  DexieDeliveryStateRepository,
+  DexieExportBatchRepository,
   DexieFinancialRecordRepository,
+  DexieOutboxRepository,
   DexieRecordVersionRepository,
+  DexieSettingsRepository,
+  DexieSourceStateRepository,
   FinancialCollectorDatabase,
   RecordPersistenceService,
   initializeDatabase,
 } from '@/persistence';
+import { MOCK_DEFAULT_SCOPE_ID } from '@/shared/constants/app';
 
 export default defineBackground(() => {
   const registry = new SourceRegistry();
@@ -22,9 +46,65 @@ export default defineBackground(() => {
   const hashService = new WebCryptoHashService();
   const recordRepository = new DexieFinancialRecordRepository(database);
   const versionRepository = new DexieRecordVersionRepository(database);
+  const checkpointRepository = new DexieCheckpointRepository(database);
+  const sourceStateRepository = new DexieSourceStateRepository(database);
+  const runRepository = new DexieCollectionRunRepository(database);
+  const settingsRepository = new DexieSettingsRepository(database);
+  const outboxRepository = new DexieOutboxRepository(database);
+  const deliveryStateRepository = new DexieDeliveryStateRepository(database);
+  const exportBatchRepository = new DexieExportBatchRepository(database);
   const persistenceService = new RecordPersistenceService({
     db: database,
     hashService,
+  });
+
+  const downloader = new ChromeFileDownloader();
+  const fileSink = new FileExportSink({ downloader, format: 'json' });
+  const dispatcher = new DeliveryDispatcher({
+    outboxRepository,
+    deliveryStateRepository,
+    exportBatchRepository,
+    recordRepository,
+    fileSink,
+    downloader,
+  });
+
+  const alarmScheduler = new ChromeAlarmScheduler(COLLECTION_ALARM_NAME);
+  const scheduler = new CollectionScheduler({
+    alarmScheduler,
+    listStates: () => sourceStateRepository.list(),
+    defaultPollingIntervalMs:
+      DEFAULT_COLLECTION_CONFIG.defaultPollingIntervalMs,
+  });
+  const rateLimiter = new SourceRateLimiter(DEFAULT_COLLECTION_CONFIG);
+  const concurrency = new ConcurrencyManager(DEFAULT_COLLECTION_CONFIG);
+  const worker = new SourceWorker({
+    registry,
+    persistence: persistenceService,
+    checkpointRepository,
+    sourceStateRepository,
+    runRepository,
+    rateLimiter,
+    config: DEFAULT_COLLECTION_CONFIG,
+  });
+  const orchestrator = new CollectionOrchestrator({
+    registry,
+    worker,
+    concurrency,
+    scheduler,
+    checkpointRepository,
+    sourceStateRepository,
+    runRepository,
+    config: DEFAULT_COLLECTION_CONFIG,
+    defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
+  });
+  const lifecycle = new CollectionLifecycleManager({
+    orchestrator,
+    scheduler,
+    settingsRepository,
+    sourceStateRepository,
+    runRepository,
+    defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
   });
 
   const routeMessage = createMessageRouter({
@@ -38,10 +118,43 @@ export default defineBackground(() => {
       recordRepository,
       versionRepository,
     },
+    lifecycle,
+    delivery: {
+      dispatcher,
+      outboxRepository,
+    },
   });
 
   browser.runtime.onInstalled.addListener(() => {
-    return;
+    void initializeDatabase(database).then(() => lifecycle.handleStartup());
+  });
+
+  browser.runtime.onStartup.addListener(() => {
+    void initializeDatabase(database).then(() =>
+      Promise.all([
+        lifecycle.handleStartup(),
+        dispatcher.recoverInterrupted(),
+      ]),
+    );
+  });
+
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === COLLECTION_ALARM_NAME) {
+      void initializeDatabase(database).then(() => lifecycle.handleAlarm());
+    }
+  });
+
+  browser.downloads.onChanged.addListener((delta) => {
+    const state = delta.state?.current;
+    if (state === 'complete' || state === 'interrupted') {
+      void initializeDatabase(database).then(() =>
+        dispatcher.reconcileDownloadState(
+          delta.id,
+          state,
+          delta.error?.current ?? null,
+        ),
+      );
+    }
   });
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {

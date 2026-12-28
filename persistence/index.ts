@@ -49,19 +49,46 @@ export {
 } from './contracts/repositories';
 export type {
   CheckpointEntity,
+  CollectionRunEntity,
+  CollectionRunMetricsEntity,
+  CollectionRunStatusEntity,
+  CollectionRunTriggerEntity,
+  DeliveryStateEntity,
+  DeliveryStateStatusEntity,
+  ExportBatchEntity,
+  ExportFormatEntity,
+  ExportModeEntity,
+  OutboxEventEntity,
   RecordEntity,
   RecordIdentityEntity,
   RecordVersionEntity,
   SettingEntity,
   SourceEntity,
+  SourceStateEntity,
 } from './entities/entities';
 export {
   DexieCheckpointRepository,
   toCheckpointEntity,
 } from './repositories/checkpoint-repository';
+export { DexieCollectionRunRepository } from './repositories/collection-run-repository';
+export {
+  DexieDeliveryStateRepository,
+  type SinkDeliveryCounts,
+} from './repositories/delivery-state-repository';
+export { DexieExportBatchRepository } from './repositories/export-batch-repository';
 export { DexieRecordIdentityRepository } from './repositories/identity-repository';
+export {
+  DexieOutboxRepository,
+  toCollectionEvent,
+  type OutboxQueryFilter,
+} from './repositories/outbox-repository';
 export { DexieFinancialRecordRepository } from './repositories/record-repository';
 export { DexieSourceRepository } from './repositories/source-repository';
+export {
+  DexieSourceStateRepository,
+  type AcquireLeaseInput,
+  type AcquireLeaseResult,
+} from './repositories/source-state-repository';
 export { DexieSettingsRepository } from './repositories/settings-repository';
 export { DexieRecordVersionRepository } from './repositories/version-repository';
 export {

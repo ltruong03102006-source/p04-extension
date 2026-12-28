@@ -40,3 +40,25 @@ export const collectionEventSchema = z
   });
 
 export type CollectionEvent = z.infer<typeof collectionEventSchema>;
+
+export const createDeterministicEventId = (
+  recordId: string,
+  recordVersion: number,
+): string => `evt_v1_${recordId}_v${recordVersion}`;
+
+export const createCollectionEvent = (input: {
+  readonly eventType: CollectionEventType;
+  readonly recordId: string;
+  readonly recordVersion: number;
+  readonly occurredAt: string;
+  readonly payload: CollectionEvent['payload'];
+}): CollectionEvent =>
+  collectionEventSchema.parse({
+    eventId: createDeterministicEventId(input.recordId, input.recordVersion),
+    schemaVersion: COLLECTION_EVENT_SCHEMA_VERSION,
+    eventType: input.eventType,
+    recordId: input.recordId,
+    recordVersion: input.recordVersion,
+    occurredAt: input.occurredAt,
+    payload: input.payload,
+  });

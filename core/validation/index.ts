@@ -1,3 +1,4 @@
+export { stableStringify } from './canonical-json';
 export {
   jsonObjectSchema,
   jsonValueSchema,

@@ -1,6 +1,18 @@
 import { financialRecordSchema } from '@/core/contracts';
 import { createStructuredError, createValidationError } from '@/core/errors';
+import { buildMockScenarioRecords } from '@/collectors/adapters/mock';
 import { SourceRegistry, SourceRegistryError } from '@/collectors/registry';
+import {
+  DATABASE_NAME,
+  DATABASE_SCHEMA_VERSION,
+  PersistenceError,
+  mapToPersistenceError,
+  toRecordSnapshot,
+  type FinancialRecordRepository,
+  type PersistRecordInput,
+  type RecordPersistencePort,
+  type RecordVersionRepository,
+} from '@/persistence';
 import {
   APP_COLLECTION_MODE,
   APP_ENVIRONMENT,
@@ -14,25 +26,62 @@ import {
   createSuccessResponse,
   isTrustedExtensionSender,
   runtimeMessageSchema,
+  type GetRecordData,
+  type ListRecordVersionsData,
+  type ListRecordsData,
   type ListSourcesData,
   type MessageResponse,
   type MessageSenderInfo,
   type MockCollectionData,
+  type StorageStatisticsData,
+  type StorageStatusData,
   type SystemStatusData,
 } from '../messaging';
 
 export type AnyMessageResponse = MessageResponse<
-  SystemStatusData | ListSourcesData | MockCollectionData
+  | SystemStatusData
+  | ListSourcesData
+  | MockCollectionData
+  | StorageStatusData
+  | StorageStatisticsData
+  | ListRecordsData
+  | GetRecordData
+  | ListRecordVersionsData
 >;
+
+export interface PersistenceHandlerDependencies {
+  readonly databaseName?: string;
+  readonly schemaVersion?: number;
+  readonly ensureReady: () => Promise<void>;
+  readonly service: RecordPersistencePort;
+  readonly recordRepository: FinancialRecordRepository;
+  readonly versionRepository: RecordVersionRepository;
+}
 
 export interface MessageRouterDependencies {
   readonly registry: SourceRegistry;
   readonly extensionId: string | undefined;
+  readonly persistence?: PersistenceHandlerDependencies;
   readonly now?: () => string;
 }
 
 export const createMessageRouter = (deps: MessageRouterDependencies) => {
   const getNow = deps.now ?? (() => new Date().toISOString());
+
+  const requirePersistence = async (): Promise<PersistenceHandlerDependencies> => {
+    if (!deps.persistence) {
+      throw new PersistenceError(
+        createStructuredError({
+          code: 'DATABASE_INITIALIZATION_FAILED',
+          category: 'STORAGE_ERROR',
+          message: 'Persistent storage is not configured.',
+          retryable: false,
+        }),
+      );
+    }
+    await deps.persistence.ensureReady();
+    return deps.persistence;
+  };
 
   return async (
     rawMessage: unknown,
@@ -79,7 +128,202 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
           return createSuccessResponse(data);
         }
 
+        case 'storage.get_status': {
+          const storageAvailable =
+            typeof globalThis.indexedDB !== 'undefined';
+          const databaseName = deps.persistence?.databaseName ?? DATABASE_NAME;
+          const schemaVersion =
+            deps.persistence?.schemaVersion ?? DATABASE_SCHEMA_VERSION;
+          if (!deps.persistence) {
+            const data: StorageStatusData = {
+              ready: false,
+              databaseName,
+              schemaVersion,
+              storageAvailable,
+              error: createStructuredError({
+                code: 'DATABASE_INITIALIZATION_FAILED',
+                category: 'STORAGE_ERROR',
+                message: 'Persistent storage is not configured.',
+                retryable: false,
+              }),
+            };
+            return createSuccessResponse(data);
+          }
+          try {
+            await deps.persistence.ensureReady();
+            const data: StorageStatusData = {
+              ready: true,
+              databaseName,
+              schemaVersion,
+              storageAvailable,
+              error: null,
+            };
+            return createSuccessResponse(data);
+          } catch (error) {
+            const mapped = mapToPersistenceError(
+              error,
+              'DATABASE_INITIALIZATION_FAILED',
+              'Failed to initialize IndexedDB database.',
+            );
+            const data: StorageStatusData = {
+              ready: false,
+              databaseName,
+              schemaVersion,
+              storageAvailable,
+              error: mapped.details,
+            };
+            return createSuccessResponse(data);
+          }
+        }
+
+        case 'storage.get_statistics': {
+          const persistence = await requirePersistence();
+          const stats = await persistence.service.getStatistics();
+          const data: StorageStatisticsData = {
+            totalRecords: stats.totalRecords,
+            totalIdentities: stats.totalIdentities,
+            totalVersions: stats.totalVersions,
+            totalCheckpoints: stats.totalCheckpoints,
+            recordsBySource: stats.recordsBySource,
+            estimate: stats.estimate,
+            checkedAt: stats.checkedAt,
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'records.list': {
+          const persistence = await requirePersistence();
+          const page = await persistence.recordRepository.query({
+            ...(message.payload?.offset !== undefined
+              ? { offset: message.payload.offset }
+              : {}),
+            ...(message.payload?.limit !== undefined
+              ? { limit: message.payload.limit }
+              : {}),
+            ...(message.payload?.sourceId !== undefined
+              ? { sourceId: message.payload.sourceId }
+              : {}),
+            ...(message.payload?.contentType !== undefined
+              ? { type: message.payload.contentType }
+              : {}),
+          });
+          const data: ListRecordsData = {
+            items: page.items.map(toRecordSnapshot),
+            total: page.total,
+            offset: page.offset,
+            limit: page.limit,
+            hasMore: page.hasMore,
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'records.get': {
+          const persistence = await requirePersistence();
+          const entity = await persistence.recordRepository.getById(
+            message.payload.recordId,
+          );
+          const data: GetRecordData = {
+            record: entity ? toRecordSnapshot(entity) : null,
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'records.list_versions': {
+          const persistence = await requirePersistence();
+          const versions = await persistence.versionRepository.listByRecordId(
+            message.payload.recordId,
+          );
+          const data: ListRecordVersionsData = {
+            recordId: message.payload.recordId,
+            versions: versions.map((item) => ({
+              recordId: item.recordId,
+              version: item.version,
+              contentHash: item.contentHash,
+              recordedAt: item.recordedAt,
+              snapshot: item.snapshot,
+            })),
+          };
+          return createSuccessResponse(data);
+        }
+
         case 'collection.mock_run': {
+          const scenario = message.payload?.scenario ?? null;
+          const shouldPersist = message.payload?.persist ?? false;
+          const collectedAt = getNow();
+
+          if (scenario !== null) {
+            const scenarioInputs = buildMockScenarioRecords(
+              scenario,
+              collectedAt,
+            );
+            if (shouldPersist) {
+              const persistence = await requirePersistence();
+              const batchResult = await persistence.service.persistBatch(
+                scenarioInputs,
+                { atomic: true },
+              );
+              const persistedIds = batchResult.results.map(
+                (item) => item.recordId,
+              );
+              const uniqueIds = Array.from(new Set(persistedIds));
+              const entities =
+                await persistence.recordRepository.getByIds(uniqueIds);
+              const records = entities.map(toRecordSnapshot);
+              const data: MockCollectionData = {
+                sourceId: MOCK_SOURCE_ID,
+                scopeId: MOCK_DEFAULT_SCOPE_ID,
+                collectedAt,
+                isMock: true,
+                scenario,
+                count: records.length,
+                records,
+                persistence: {
+                  total: batchResult.total,
+                  inserted: batchResult.inserted,
+                  unchanged: batchResult.unchanged,
+                  updated: batchResult.updated,
+                  failed: batchResult.failed,
+                  errors: batchResult.errors,
+                },
+              };
+              return createSuccessResponse(data);
+            }
+
+            const adapter = deps.registry.resolve(MOCK_SOURCE_ID);
+            const fallbackRecords = scenarioInputs.map((item, index) =>
+              financialRecordSchema.parse({
+                schemaVersion: 1,
+                id: `${adapter.id}:${item.type}:scenario:${item.externalId ?? String(index)}`,
+                sourceId: item.sourceId,
+                externalId: item.externalId,
+                type: item.type,
+                title: item.title,
+                content: item.content,
+                canonicalUrl: item.canonicalUrl,
+                author: item.author,
+                parentId: item.parentId,
+                publishedAt: item.publishedAt,
+                sourceUpdatedAt: item.sourceUpdatedAt,
+                firstCollectedAt: item.collectedAt,
+                lastCollectedAt: item.collectedAt,
+                contentHash: `mock-preview-${scenario}-${index}`,
+                version: scenario === 'updated' && index === 0 ? 2 : 1,
+                metadata: item.metadata,
+              }),
+            );
+            const data: MockCollectionData = {
+              sourceId: adapter.id,
+              scopeId: MOCK_DEFAULT_SCOPE_ID,
+              collectedAt,
+              isMock: true,
+              scenario,
+              count: fallbackRecords.length,
+              records: fallbackRecords,
+              persistence: null,
+            };
+            return createSuccessResponse(data);
+          }
+
           const adapter = deps.registry.resolve(MOCK_SOURCE_ID);
           const controller = new AbortController();
           const page = await adapter.collect({
@@ -93,19 +337,63 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
           const records = page.rawRecords.map((rawRecord) =>
             financialRecordSchema.parse(adapter.normalize(rawRecord)),
           );
+
+          if (shouldPersist) {
+            const persistence = await requirePersistence();
+            const inputs: PersistRecordInput[] = records.map((record) => ({
+              sourceId: record.sourceId,
+              externalId: record.externalId,
+              identityScope: null,
+              type: record.type,
+              title: record.title,
+              content: record.content,
+              canonicalUrl: record.canonicalUrl,
+              author: record.author,
+              parentId: record.parentId,
+              publishedAt: record.publishedAt,
+              sourceUpdatedAt: record.sourceUpdatedAt,
+              collectedAt,
+              metadata: record.metadata,
+            }));
+            const batchResult = await persistence.service.persistBatch(inputs);
+            const data: MockCollectionData = {
+              sourceId: adapter.id,
+              scopeId: MOCK_DEFAULT_SCOPE_ID,
+              collectedAt,
+              isMock: true,
+              scenario: null,
+              count: records.length,
+              records,
+              persistence: {
+                total: batchResult.total,
+                inserted: batchResult.inserted,
+                unchanged: batchResult.unchanged,
+                updated: batchResult.updated,
+                failed: batchResult.failed,
+                errors: batchResult.errors,
+              },
+            };
+            return createSuccessResponse(data);
+          }
+
           const data: MockCollectionData = {
             sourceId: adapter.id,
             scopeId: MOCK_DEFAULT_SCOPE_ID,
-            collectedAt: getNow(),
+            collectedAt,
             isMock: true,
+            scenario: null,
             count: records.length,
             records,
+            persistence: null,
           };
           return createSuccessResponse(data);
         }
       }
     } catch (error) {
       if (error instanceof SourceRegistryError) {
+        return createErrorResponse(error.details);
+      }
+      if (error instanceof PersistenceError) {
         return createErrorResponse(error.details);
       }
       if (error instanceof DOMException && error.name === 'AbortError') {

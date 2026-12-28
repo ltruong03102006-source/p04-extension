@@ -1,17 +1,29 @@
 import { browser } from 'wxt/browser';
 import { z } from 'zod';
 import { createStructuredError, createValidationError } from '@/core/errors';
+import type { ContentType } from '@/core/contracts';
 import {
   createErrorResponse,
   createSuccessResponseSchema,
   errorResponseSchema,
+  getRecordDataSchema,
+  listRecordVersionsDataSchema,
+  listRecordsDataSchema,
   listSourcesDataSchema,
   mockCollectionDataSchema,
+  storageStatisticsDataSchema,
+  storageStatusDataSchema,
   systemStatusDataSchema,
+  type GetRecordData,
+  type ListRecordVersionsData,
+  type ListRecordsData,
   type ListSourcesData,
   type MessageResponse,
   type MockCollectionData,
+  type MockScenarioParam,
   type RuntimeMessage,
+  type StorageStatisticsData,
+  type StorageStatusData,
   type SystemStatusData,
 } from '../messaging';
 
@@ -57,15 +69,80 @@ export const getSystemStatus = (): Promise<MessageResponse<SystemStatusData>> =>
 export const listSources = (): Promise<MessageResponse<ListSourcesData>> =>
   sendTypedMessage({ type: 'sources.list' }, listSourcesDataSchema);
 
-export const runMockCollection = (
-  limit?: number,
-): Promise<MessageResponse<MockCollectionData>> =>
+export const getStorageStatus = (): Promise<
+  MessageResponse<StorageStatusData>
+> => sendTypedMessage({ type: 'storage.get_status' }, storageStatusDataSchema);
+
+export const getStorageStatistics = (): Promise<
+  MessageResponse<StorageStatisticsData>
+> =>
   sendTypedMessage(
-    limit === undefined
-      ? { type: 'collection.mock_run' }
-      : { type: 'collection.mock_run', payload: { limit } },
+    { type: 'storage.get_statistics' },
+    storageStatisticsDataSchema,
+  );
+
+export const listPersistedRecords = (params?: {
+  offset?: number;
+  limit?: number;
+  sourceId?: string;
+  contentType?: ContentType;
+}): Promise<MessageResponse<ListRecordsData>> =>
+  sendTypedMessage(
+    params ? { type: 'records.list', payload: params } : { type: 'records.list' },
+    listRecordsDataSchema,
+  );
+
+export const getPersistedRecord = (
+  recordId: string,
+): Promise<MessageResponse<GetRecordData>> =>
+  sendTypedMessage(
+    { type: 'records.get', payload: { recordId } },
+    getRecordDataSchema,
+  );
+
+export const listRecordVersions = (
+  recordId: string,
+): Promise<MessageResponse<ListRecordVersionsData>> =>
+  sendTypedMessage(
+    { type: 'records.list_versions', payload: { recordId } },
+    listRecordVersionsDataSchema,
+  );
+
+export interface RunMockCollectionOptions {
+  readonly limit?: number;
+  readonly scenario?: MockScenarioParam;
+  readonly persist?: boolean;
+}
+
+export const runMockCollection = (
+  options?: number | RunMockCollectionOptions,
+): Promise<MessageResponse<MockCollectionData>> => {
+  if (typeof options === 'number') {
+    return sendTypedMessage(
+      { type: 'collection.mock_run', payload: { limit: options } },
+      mockCollectionDataSchema,
+    );
+  }
+  if (!options) {
+    return sendTypedMessage(
+      { type: 'collection.mock_run' },
+      mockCollectionDataSchema,
+    );
+  }
+  return sendTypedMessage(
+    {
+      type: 'collection.mock_run',
+      payload: {
+        ...(options.limit !== undefined ? { limit: options.limit } : {}),
+        ...(options.scenario !== undefined
+          ? { scenario: options.scenario }
+          : {}),
+        ...(options.persist !== undefined ? { persist: options.persist } : {}),
+      },
+    },
     mockCollectionDataSchema,
   );
+};
 
 export const openSidePanel = async (): Promise<void> => {
   const currentWindow = await browser.windows.getCurrent();

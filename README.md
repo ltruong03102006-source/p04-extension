@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 1 Status:** This repository currently contains only the **Project Foundation, Architecture & Contracts**. No real websites are crawled, no persistent database is implemented, and no data is sent to any backend.
+> **Phase 2 Status:** The repository now includes **Phase 1 (Foundation, Architecture & Contracts)** and **Phase 2 (Persistent Storage & Identity)**. No real websites are crawled, no scheduler/outbox is implemented yet, and no data is sent to any backend.
 
 ## Architecture Overview
 
@@ -156,6 +156,52 @@ These fixtures exist purely to verify contracts and prepare test cases for Phase
 - Collection scheduler and checkpoint persistence
 - Persistent outbox, delivery dispatcher, and file/backend sinks
 - Real source adapters (CafeF, FireAnt, 24HMoney, Vietstock, social platforms)
+
+## Phase 2: Persistent Storage & Identity
+
+### IndexedDB Schema (`financial-data-collector`, v1)
+
+| Object Store | Primary Key | Indexes | Purpose |
+| --- | --- | --- | --- |
+| `records` | `id` | `sourceId`, `type`, `publishedAt`, `firstCollectedAt`, `lastCollectedAt`, `[sourceId+type]`, `[sourceId+publishedAt]` | Current canonical `FinancialRecord` state |
+| `recordIdentities` | `identityKey` | `recordId`, `sourceId`, `[sourceId+contentType]` | Persistent identity aliases mapping to `recordId` |
+| `recordVersions` | `[recordId+version]` | `recordId`, `recordedAt` | Immutable version snapshots |
+| `checkpoints` | `[sourceId+scopeId]` | `sourceId` | Per-source, per-scope incremental checkpoints |
+| `sources` | `sourceId` | `enabled` | Persistent source configuration |
+| `settings` | `key` | — | Validated JSON system settings |
+
+Deferred stores for future phases (`outbox`, `deliveries`, `exportBatches`, `collectionRuns`) will be added via non-destructive Dexie schema upgrades.
+
+### Identity, Normalization & Hashing
+
+- **Record ID:** `fin_v1_<sha256-hex>` derived from canonical JSON serialization of `{ policyVersion, sourceId, contentType, identityScope, identityKind, identityValue }` using Web Crypto API (`crypto.subtle.digest('SHA-256')`).
+- **Identity Key (Aliases):** `idk_v1_<sha256-hex>` stored in `recordIdentities`. Priority: `external-id` → `canonical-url` → `source-stable-key`.
+- **Canonical URL Normalization:** Lowercases hostname, strips default ports (`:80`, `:443`), strips tracking parameters (`utm_*`, `fbclid`, `gclid`), and strips fragment unless `preserveFragment: true`. Preserves scheme, path case, trailing slash, and non-tracking query parameters.
+- **Content Hash:** `ch_v1_<sha256-hex>` computed from a canonical projection (`hashVersion`, `type`, `title`, `content`, `author`, `publishedAt`, `parentId`, `stableContentMetadata`). Excludes `id`, `version`, `firstCollectedAt`, `lastCollectedAt`, and delivery state.
+- **Transaction Safety:** Validation, URL normalization, canonical JSON serialization, and Web Crypto SHA-256 hashing execute **outside** IndexedDB transactions. Identity lookup, duplicate/stale checks, and writes execute atomically inside `db.transaction('rw', ...)`.
+- **Key Concept Distinctions:**
+  - `Record ID`: Deterministic immutable primary key (`fin_v1_...`).
+  - `External ID`: Source-provided identifier (nullable).
+  - `Identity Alias`: Secondary reference mapped to an existing `Record ID`.
+  - `Content Hash`: Deterministic digest of content used to detect edits (`ch_v1_...`).
+  - `Record Version`: Content revision integer starting at `1`.
+  - `Database Schema Version`: Dexie IndexedDB schema version (`1`).
+
+### Mock Persistence Scenarios (Side Panel)
+
+- `initial`: Inserts mock records A, B, C (`Inserted: 3`).
+- `duplicate`: Re-submits A, B, C (`Unchanged: 3`, no version bump).
+- `additional`: Submits A, B, C, D (`Inserted: 1`, `Unchanged: 3`).
+- `updated`: Edits Record A while retaining its `id` (`Updated: 1`, `Unchanged: 3`, Record A becomes `v2`).
+
+### Inspecting IndexedDB in Chrome DevTools
+
+1. Build (`npm run build`) and load `.output/chrome-mv3` in `chrome://extensions`.
+2. Open the Extension Side Panel and run **Initial (A, B, C)**, then **Duplicate**, **Additional**, and **Updated**.
+3. Open **Inspect views: service worker** (or right-click inside Side Panel → **Inspect**) → **Application** → **Storage** → **IndexedDB** → `financial-data-collector`.
+4. Verify rows in `records`, `recordIdentities`, and `recordVersions`. Reload the extension and confirm data remains intact.
+
+> **Storage Limitation:** IndexedDB is local browser storage, not a permanent backup. Uninstalling the extension, clearing profile data, or browser eviction can remove stored records.
 
 ## Roadmap
 

@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import type { StructuredError } from '@/core/errors';
 import type { SourceDescriptor } from '@/collectors/contracts';
-import type { SystemStatusData } from '@/infrastructure/messaging';
+import type {
+  StorageStatisticsData,
+  StorageStatusData,
+  SystemStatusData,
+} from '@/infrastructure/messaging';
 import {
+  getStorageStatistics,
+  getStorageStatus,
   getSystemStatus,
   listSources,
 } from '@/infrastructure/browser/runtime-client';
@@ -11,6 +17,8 @@ export interface ExtensionSnapshot {
   readonly phase: 'idle' | 'loading' | 'ready' | 'error';
   readonly systemStatus: SystemStatusData | null;
   readonly sources: readonly SourceDescriptor[];
+  readonly storageStatus: StorageStatusData | null;
+  readonly storageStats: StorageStatisticsData | null;
   readonly error: StructuredError | null;
 }
 
@@ -18,6 +26,8 @@ const initialSnapshot: ExtensionSnapshot = {
   phase: 'idle',
   systemStatus: null,
   sources: [],
+  storageStatus: null,
+  storageStats: null,
   error: null,
 };
 
@@ -41,18 +51,20 @@ export const refreshExtensionState = async (): Promise<void> => {
     error: null,
   });
 
-  const [statusResponse, sourcesResponse] = await Promise.all([
-    getSystemStatus(),
-    listSources(),
-  ]);
+  const [statusResponse, sourcesResponse, storageStatusResponse] =
+    await Promise.all([getSystemStatus(), listSources(), getStorageStatus()]);
+
+  const statsResponse =
+    storageStatusResponse.ok && storageStatusResponse.data.ready
+      ? await getStorageStatistics()
+      : null;
 
   inFlight = false;
 
   if (!statusResponse.ok) {
     emit({
+      ...snapshot,
       phase: 'error',
-      systemStatus: snapshot.systemStatus,
-      sources: snapshot.sources,
       error: statusResponse.error,
     });
     return;
@@ -60,19 +72,32 @@ export const refreshExtensionState = async (): Promise<void> => {
 
   if (!sourcesResponse.ok) {
     emit({
+      ...snapshot,
       phase: 'error',
       systemStatus: statusResponse.data,
-      sources: snapshot.sources,
       error: sourcesResponse.error,
     });
     return;
   }
 
+  const storageStatus = storageStatusResponse.ok
+    ? storageStatusResponse.data
+    : null;
+  const storageStats =
+    statsResponse !== null && statsResponse.ok ? statsResponse.data : null;
+
   emit({
     phase: 'ready',
     systemStatus: statusResponse.data,
     sources: sourcesResponse.data.sources,
-    error: null,
+    storageStatus,
+    storageStats,
+    error:
+      storageStatusResponse.ok
+        ? statsResponse !== null && !statsResponse.ok
+          ? statsResponse.error
+          : null
+        : storageStatusResponse.error,
   });
 };
 

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FinancialRecord } from '@/core/contracts';
 import type { StructuredError } from '@/core/errors';
 import { SourceList } from '@/features/dashboard/components/source-list';
 import { StatusBadge } from '@/features/dashboard/components/status-badge';
@@ -6,8 +7,16 @@ import {
   refreshExtensionState,
   useExtensionSnapshot,
 } from '@/features/dashboard/status-store';
-import { runMockCollection } from '@/infrastructure/browser/runtime-client';
-import type { MockCollectionData } from '@/infrastructure/messaging';
+import {
+  listPersistedRecords,
+  listRecordVersions,
+  runMockCollection,
+} from '@/infrastructure/browser/runtime-client';
+import type {
+  MockCollectionData,
+  MockScenarioParam,
+  RecordVersionItem,
+} from '@/infrastructure/messaging';
 import {
   APP_COLLECTION_MODE,
   APP_ENVIRONMENT,
@@ -15,18 +24,61 @@ import {
   APP_VERSION,
 } from '@/shared/constants/app';
 
+const SCENARIO_OPTIONS: readonly {
+  readonly value: MockScenarioParam;
+  readonly label: string;
+}[] = [
+  { value: 'initial', label: 'Initial (A, B, C)' },
+  { value: 'duplicate', label: 'Duplicate (A, B, C)' },
+  { value: 'additional', label: 'Additional (A, B, C, D)' },
+  { value: 'updated', label: 'Updated (A revised + B, C, D)' },
+];
+
+const formatBytes = (bytes: number | null): string => {
+  if (bytes === null) {
+    return 'N/A';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
 export const App = () => {
   const snapshot = useExtensionSnapshot();
+  const [scenario, setScenario] = useState<MockScenarioParam>('initial');
   const [isCollecting, setIsCollecting] = useState(false);
   const [mockResult, setMockResult] = useState<MockCollectionData | null>(null);
+  const [persistedRecords, setPersistedRecords] = useState<
+    readonly FinancialRecord[]
+  >([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [versionHistory, setVersionHistory] = useState<
+    readonly RecordVersionItem[]
+  >([]);
   const [collectionError, setCollectionError] =
     useState<StructuredError | null>(null);
 
-  const handleRunMockCollection = async (): Promise<void> => {
+  const loadPersistedRecords = async (): Promise<void> => {
+    const response = await listPersistedRecords({ offset: 0, limit: 20 });
+    if (response.ok) {
+      setPersistedRecords(response.data.items);
+    } else {
+      setCollectionError(response.error);
+    }
+  };
+
+  const handleRunScenario = async (): Promise<void> => {
     setIsCollecting(true);
     setCollectionError(null);
 
-    const response = await runMockCollection();
+    const response = await runMockCollection({
+      scenario,
+      persist: true,
+    });
     setIsCollecting(false);
 
     if (!response.ok) {
@@ -35,7 +87,25 @@ export const App = () => {
     }
 
     setMockResult(response.data);
+    await Promise.all([refreshExtensionState(), loadPersistedRecords()]);
   };
+
+  const handleLoadVersions = async (recordId: string): Promise<void> => {
+    setSelectedRecordId(recordId);
+    setCollectionError(null);
+    const response = await listRecordVersions(recordId);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      setVersionHistory([]);
+      return;
+    }
+    setVersionHistory(response.data.versions);
+  };
+
+  const storageError = snapshot.storageStatus?.error ?? null;
+  const estimateText = snapshot.storageStats?.estimate.supported
+    ? `${formatBytes(snapshot.storageStats.estimate.usageBytes)} / ${formatBytes(snapshot.storageStats.estimate.quotaBytes)}`
+    : 'Unavailable';
 
   return (
     <main className="panel-shell">
@@ -45,7 +115,7 @@ export const App = () => {
             {snapshot.systemStatus?.name ?? APP_NAME}
           </h1>
           <p className="panel-subtitle">
-            Phase 1 Foundation &middot; v
+            Phase 2 Storage &amp; Identity &middot; v
             {snapshot.systemStatus?.version ?? APP_VERSION}
           </p>
         </div>
@@ -54,6 +124,7 @@ export const App = () => {
           className="secondary-button"
           onClick={() => {
             void refreshExtensionState();
+            void loadPersistedRecords();
           }}
           disabled={snapshot.phase === 'loading'}
         >
@@ -106,6 +177,54 @@ export const App = () => {
         )}
       </section>
 
+      <section className="section" aria-labelledby="storage-heading">
+        <h2 id="storage-heading" className="section-title">
+          Storage Overview
+        </h2>
+        <dl className="overview-grid">
+          <div className="overview-item">
+            <dt>Database Status</dt>
+            <dd>
+              <span
+                className={`status-badge ${snapshot.storageStatus?.ready ? 'status-idle' : 'status-error'}`}
+              >
+                {snapshot.storageStatus?.ready ? 'ready' : 'unavailable'}
+              </span>
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Schema Version</dt>
+            <dd className="mono-text">
+              v{snapshot.storageStatus?.schemaVersion ?? 1}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Total Records</dt>
+            <dd>{snapshot.storageStats?.totalRecords ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Total Versions</dt>
+            <dd>{snapshot.storageStats?.totalVersions ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Identity Aliases</dt>
+            <dd>{snapshot.storageStats?.totalIdentities ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Storage Estimate</dt>
+            <dd className="mono-text">{estimateText}</dd>
+          </div>
+        </dl>
+        {storageError && (
+          <div className="error-box" role="alert">
+            <strong>
+              {storageError.code} ({storageError.category})
+            </strong>
+            <p>{storageError.message}</p>
+          </div>
+        )}
+      </section>
+
       <section className="section" aria-labelledby="sources-heading">
         <h2 id="sources-heading" className="section-title">
           Registered Sources
@@ -114,25 +233,48 @@ export const App = () => {
       </section>
 
       <section className="section" aria-labelledby="mock-heading">
-        <div className="section-header">
-          <h2 id="mock-heading" className="section-title">
-            Mock Collection
-          </h2>
+        <h2 id="mock-heading" className="section-title">
+          Mock Collection &amp; Persistence
+        </h2>
+        <div className="scenario-controls">
+          <label htmlFor="scenario-select" className="sr-only">
+            Mock scenario
+          </label>
+          <select
+            id="scenario-select"
+            className="scenario-select"
+            value={scenario}
+            onChange={(event) => {
+              const value = event.target.value;
+              const match = SCENARIO_OPTIONS.find(
+                (option) => option.value === value,
+              );
+              if (match) {
+                setScenario(match.value);
+              }
+            }}
+          >
+            {SCENARIO_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="primary-button"
             onClick={() => {
-              void handleRunMockCollection();
+              void handleRunScenario();
             }}
             disabled={isCollecting}
           >
-            {isCollecting ? 'Running...' : 'Run Mock Collection'}
+            {isCollecting ? 'Running...' : 'Run & Persist'}
           </button>
         </div>
 
         <p className="mock-notice">
-          Deterministic fixture data only (<code>example.com</code>). No real
-          websites are crawled and no data leaves this extension.
+          Deterministic fixture data only (<code>example.com</code>). Records
+          are persisted locally in IndexedDB; no data leaves this extension.
         </p>
 
         {collectionError && (
@@ -144,22 +286,115 @@ export const App = () => {
           </div>
         )}
 
-        {mockResult && (
-          <div className="result-block">
-            <div className="result-summary">
-              <span>
-                Source: <strong>{mockResult.sourceId}</strong>
-              </span>
-              <span>
-                Mock records returned: <strong>{mockResult.count}</strong>
-              </span>
+        {mockResult?.persistence && (
+          <dl className="metrics-grid">
+            <div className="metric-cell">
+              <dt>Received</dt>
+              <dd>{mockResult.persistence.total}</dd>
             </div>
-            <pre className="json-preview" aria-label="Mock records JSON preview">
-              {JSON.stringify(mockResult.records, null, 2)}
-            </pre>
-          </div>
+            <div className="metric-cell">
+              <dt>Inserted</dt>
+              <dd>{mockResult.persistence.inserted}</dd>
+            </div>
+            <div className="metric-cell">
+              <dt>Unchanged</dt>
+              <dd>{mockResult.persistence.unchanged}</dd>
+            </div>
+            <div className="metric-cell">
+              <dt>Updated</dt>
+              <dd>{mockResult.persistence.updated}</dd>
+            </div>
+            <div className="metric-cell">
+              <dt>Failed</dt>
+              <dd>{mockResult.persistence.failed}</dd>
+            </div>
+          </dl>
         )}
       </section>
+
+      <section className="section" aria-labelledby="records-heading">
+        <div className="section-header">
+          <h2 id="records-heading" className="section-title">
+            Persisted Records
+          </h2>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              void loadPersistedRecords();
+            }}
+          >
+            Load Records
+          </button>
+        </div>
+
+        {persistedRecords.length === 0 ? (
+          <p className="muted-text">
+            No persisted records loaded. Run a mock scenario or click Load
+            Records.
+          </p>
+        ) : (
+          <ul className="record-list">
+            {persistedRecords.map((record) => (
+              <li key={record.id} className="record-card">
+                <div className="record-header">
+                  <strong>{record.title ?? record.externalId ?? record.type}</strong>
+                  <span className="version-pill">v{record.version}</span>
+                </div>
+                <div className="record-meta">
+                  <span>ID: {record.id}</span>
+                  <span>
+                    Source: {record.sourceId} &middot; Type: {record.type}
+                  </span>
+                  <span>External ID: {record.externalId ?? 'null'}</span>
+                  <span>Hash: {record.contentHash}</span>
+                  <span>First: {record.firstCollectedAt}</span>
+                  <span>Last: {record.lastCollectedAt}</span>
+                  <span>URL: {record.canonicalUrl ?? 'null'}</span>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    void handleLoadVersions(record.id);
+                  }}
+                >
+                  View Versions
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {selectedRecordId && (
+        <section className="section" aria-labelledby="versions-heading">
+          <h2 id="versions-heading" className="section-title">
+            Version History
+          </h2>
+          <p className="source-message">Record: {selectedRecordId}</p>
+          {versionHistory.length === 0 ? (
+            <p className="muted-text">No versions found.</p>
+          ) : (
+            <ul className="record-list">
+              {versionHistory.map((item) => (
+                <li key={`${item.recordId}-v${item.version}`} className="record-card">
+                  <div className="record-header">
+                    <strong>Version {item.version}</strong>
+                    <span className="mono-text">{item.recordedAt}</span>
+                  </div>
+                  <div className="record-meta">
+                    <span>Hash: {item.contentHash}</span>
+                  </div>
+                  <pre className="json-preview">
+                    {JSON.stringify(item.snapshot, null, 2)}
+                  </pre>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </main>
   );
 };

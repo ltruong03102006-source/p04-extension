@@ -8,6 +8,7 @@ const SOURCE_DIRS = [
   'core',
   'collectors',
   'delivery',
+  'persistence',
   'infrastructure',
   'features',
   'shared',
@@ -71,14 +72,27 @@ const getAllSourceFiles = (): string[] =>
   SOURCE_DIRS.flatMap((dir) => collectFiles(join(ROOT, dir)));
 
 describe('Architecture verification', () => {
-  it('enforces core isolation from React, WXT, browser APIs, and outer layers', () => {
+  it('enforces core isolation from React, WXT, Dexie, browser APIs, and outer layers', () => {
     const coreFiles = collectFiles(join(ROOT, 'core'));
     for (const file of coreFiles) {
       const imports = extractImports(readFileSync(file, 'utf8'));
       for (const specifier of imports) {
+        expect(specifier).not.toMatch(/^(react|react-dom|wxt|dexie)/);
+        expect(specifier).not.toMatch(
+          /^@\/(collectors|delivery|persistence|infrastructure|features|entrypoints)/,
+        );
+      }
+    }
+  });
+
+  it('keeps persistence isolated from React, WXT, UI, and collectors', () => {
+    const persistenceFiles = collectFiles(join(ROOT, 'persistence'));
+    for (const file of persistenceFiles) {
+      const imports = extractImports(readFileSync(file, 'utf8'));
+      for (const specifier of imports) {
         expect(specifier).not.toMatch(/^(react|react-dom|wxt)/);
         expect(specifier).not.toMatch(
-          /^@\/(collectors|delivery|infrastructure|features|entrypoints)/,
+          /^@\/(collectors|delivery|features|entrypoints)/,
         );
       }
     }
@@ -110,7 +124,7 @@ describe('Architecture verification', () => {
     }
   });
 
-  it('prevents UI entrypoints and features from importing collector adapters or registry', () => {
+  it('prevents UI entrypoints and features from importing collectors, delivery, or persistence', () => {
     const uiFiles = [
       ...collectFiles(join(ROOT, 'features')),
       ...collectFiles(join(ROOT, 'entrypoints', 'popup')),
@@ -120,7 +134,7 @@ describe('Architecture verification', () => {
       const imports = extractImports(readFileSync(file, 'utf8'));
       for (const specifier of imports) {
         expect(specifier).not.toMatch(
-          /^@\/(collectors\/adapters|collectors\/registry|delivery)/,
+          /^@\/(collectors\/adapters|collectors\/registry|delivery|persistence)/,
         );
       }
     }

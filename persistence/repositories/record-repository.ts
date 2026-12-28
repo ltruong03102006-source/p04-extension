@@ -1,0 +1,91 @@
+import type {
+  FinancialRecordRepository,
+  PaginatedResult,
+  RecordQueryOptions,
+} from '../contracts/repositories';
+import {
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+} from '../database/database-config';
+import type { FinancialCollectorDatabase } from '../database/database';
+import type { RecordEntity } from '../entities/entities';
+
+export class DexieFinancialRecordRepository
+  implements FinancialRecordRepository
+{
+  constructor(private readonly db: FinancialCollectorDatabase) {}
+
+  async getById(id: string): Promise<RecordEntity | null> {
+    const record = await this.db.records.get(id);
+    return record ?? null;
+  }
+
+  async getByIds(ids: readonly string[]): Promise<readonly RecordEntity[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    const rows = await this.db.records.bulkGet([...ids]);
+    return rows.filter((row): row is RecordEntity => row !== undefined);
+  }
+
+  async exists(id: string): Promise<boolean> {
+    const key = await this.db.records.get(id);
+    return key !== undefined;
+  }
+
+  async query(
+    options: RecordQueryOptions = {},
+  ): Promise<PaginatedResult<RecordEntity>> {
+    const offset = Math.max(0, options.offset ?? 0);
+    const limit = Math.min(
+      MAX_PAGE_SIZE,
+      Math.max(1, options.limit ?? DEFAULT_PAGE_SIZE),
+    );
+
+    let collection = this.db.records.toCollection();
+    if (options.sourceId !== undefined && options.type !== undefined) {
+      collection = this.db.records
+        .where('[sourceId+type]')
+        .equals([options.sourceId, options.type]);
+    } else if (options.sourceId !== undefined) {
+      collection = this.db.records.where('sourceId').equals(options.sourceId);
+    } else if (options.type !== undefined) {
+      collection = this.db.records.where('type').equals(options.type);
+    }
+
+    const total = await collection.count();
+    const items = await collection
+      .offset(offset)
+      .limit(limit)
+      .toArray();
+
+    return {
+      items,
+      total,
+      offset,
+      limit,
+      hasMore: offset + items.length < total,
+    };
+  }
+
+  async count(sourceId?: string): Promise<number> {
+    if (sourceId !== undefined) {
+      return this.db.records.where('sourceId').equals(sourceId).count();
+    }
+    return this.db.records.count();
+  }
+
+  async countBySource(): Promise<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    const keys = await this.db.records.orderBy('sourceId').uniqueKeys();
+    for (const key of keys) {
+      if (typeof key === 'string') {
+        counts[key] = await this.db.records
+          .where('sourceId')
+          .equals(key)
+          .count();
+      }
+    }
+    return counts;
+  }
+}

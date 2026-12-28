@@ -25,7 +25,10 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 - `core/contracts/` — Canonical domain types and Zod schemas (`FinancialRecord`, `Author`, `SourceItemReference`, `RawSourceRecord`, `IdentityResolver`, `CollectionCheckpoint`).
 - `core/events/` — Operational `SystemEvent` contracts and durable `CollectionEvent` contracts.
 - `core/errors/` — Structured error categories, schema, and helpers.
-- `core/validation/` — Shared JSON-safety and ISO 8601 UTC timestamp / HTTP URL validators.
+- `core/identity/` — Canonical URL normalization, deterministic identity engine (`fin_v1_`, `idk_v1_`), content hash engine (`ch_v1_`), and `HashService` port.
+- `core/validation/` — Shared JSON-safety, canonical JSON serialization (`stableStringify`), and ISO 8601 UTC timestamp / HTTP URL validators.
+- `persistence/` — Dexie.js IndexedDB database (`financial-data-collector`), entities, repositories, persistence errors, and transactional `RecordPersistenceService`.
+- `infrastructure/crypto/` — Web Crypto API `SHA-256` implementation of `HashService`.
 - `collectors/contracts/` — Capability-based `SourceAdapter` interfaces and descriptors.
 - `collectors/registry/` — `SourceRegistry` for registration, resolution, duplicate detection, and capability lookup.
 - `collectors/adapters/mock/` — Deterministic `MockSourceAdapter` and fixture data.
@@ -38,10 +41,11 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 
 ## 3. Dependency Rules
 
-- `core/` must never import React, WXT, Chrome APIs, `collectors/`, `delivery/`, `infrastructure/`, `features/`, or `entrypoints/`.
+- `core/` must never import React, WXT, Dexie, Chrome APIs, `collectors/`, `delivery/`, `persistence/`, `infrastructure/`, `features/`, or `entrypoints/`.
+- `persistence/` must never import React, WXT, Chrome APIs, `collectors/`, `delivery/`, `features/`, or `entrypoints/`.
 - `collectors/` must never import `delivery/`, React, WXT, Chrome APIs, `features/`, or `entrypoints/`.
 - `delivery/` must never import `collectors/`, React, WXT, Chrome APIs, `features/`, or `entrypoints/`.
-- UI (`features/`, `entrypoints/popup/`, `entrypoints/sidepanel/`) must never import `collectors/adapters/`, `collectors/registry/`, or `delivery/` implementations.
+- UI (`features/`, `entrypoints/popup/`, `entrypoints/sidepanel/`) must never import `collectors/adapters/`, `collectors/registry/`, `delivery/`, or `persistence/`.
 - `entrypoints/background.ts` is the Composition Root responsible for wiring dependencies.
 - No circular dependencies.
 - No Service Locator or heavy DI frameworks; use explicit constructor/factory injection.

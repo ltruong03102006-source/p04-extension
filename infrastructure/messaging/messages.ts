@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import {
   collectionStatusSchema,
+  contentTypeSchema,
   financialRecordSchema,
   sourceIdSchema,
 } from '@/core/contracts';
 import { structuredErrorSchema, type StructuredError } from '@/core/errors';
 import { isoUtcTimestampSchema } from '@/core/validation';
 import { sourceDescriptorSchema } from '@/collectors/contracts';
+
+export const mockScenarioParamSchema = z.enum([
+  'initial',
+  'duplicate',
+  'additional',
+  'updated',
+]);
+
+export type MockScenarioParam = z.infer<typeof mockScenarioParamSchema>;
 
 export const getSystemStatusRequestSchema = z
   .object({
@@ -26,9 +36,60 @@ export const runMockCollectionRequestSchema = z
     payload: z
       .object({
         limit: z.number().int().positive().max(100).optional(),
+        scenario: mockScenarioParamSchema.optional(),
+        persist: z.boolean().optional(),
       })
       .strict()
       .optional(),
+  })
+  .strict();
+
+export const getStorageStatusRequestSchema = z
+  .object({
+    type: z.literal('storage.get_status'),
+  })
+  .strict();
+
+export const getStorageStatisticsRequestSchema = z
+  .object({
+    type: z.literal('storage.get_statistics'),
+  })
+  .strict();
+
+export const listRecordsRequestSchema = z
+  .object({
+    type: z.literal('records.list'),
+    payload: z
+      .object({
+        offset: z.number().int().nonnegative().optional(),
+        limit: z.number().int().positive().max(100).optional(),
+        sourceId: sourceIdSchema.optional(),
+        contentType: contentTypeSchema.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const getRecordRequestSchema = z
+  .object({
+    type: z.literal('records.get'),
+    payload: z
+      .object({
+        recordId: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const listRecordVersionsRequestSchema = z
+  .object({
+    type: z.literal('records.list_versions'),
+    payload: z
+      .object({
+        recordId: z.string().min(1),
+      })
+      .strict(),
   })
   .strict();
 
@@ -36,6 +97,11 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   getSystemStatusRequestSchema,
   listSourcesRequestSchema,
   runMockCollectionRequestSchema,
+  getStorageStatusRequestSchema,
+  getStorageStatisticsRequestSchema,
+  listRecordsRequestSchema,
+  getRecordRequestSchema,
+  listRecordVersionsRequestSchema,
 ]);
 
 export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
@@ -63,18 +129,110 @@ export const listSourcesDataSchema = z
 
 export type ListSourcesData = z.infer<typeof listSourcesDataSchema>;
 
+export const persistenceSummaryDataSchema = z
+  .object({
+    total: z.number().int().nonnegative(),
+    inserted: z.number().int().nonnegative(),
+    unchanged: z.number().int().nonnegative(),
+    updated: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    errors: z.array(structuredErrorSchema),
+  })
+  .strict();
+
+export type PersistenceSummaryData = z.infer<
+  typeof persistenceSummaryDataSchema
+>;
+
 export const mockCollectionDataSchema = z
   .object({
     sourceId: sourceIdSchema,
     scopeId: z.string().min(1),
     collectedAt: isoUtcTimestampSchema,
     isMock: z.literal(true),
+    scenario: mockScenarioParamSchema.nullable(),
     count: z.number().int().nonnegative(),
     records: z.array(financialRecordSchema),
+    persistence: persistenceSummaryDataSchema.nullable(),
   })
   .strict();
 
 export type MockCollectionData = z.infer<typeof mockCollectionDataSchema>;
+
+export const storageStatusDataSchema = z
+  .object({
+    ready: z.boolean(),
+    databaseName: z.string().min(1),
+    schemaVersion: z.number().int().positive(),
+    storageAvailable: z.boolean(),
+    error: structuredErrorSchema.nullable(),
+  })
+  .strict();
+
+export type StorageStatusData = z.infer<typeof storageStatusDataSchema>;
+
+export const storageStatisticsDataSchema = z
+  .object({
+    totalRecords: z.number().int().nonnegative(),
+    totalIdentities: z.number().int().nonnegative(),
+    totalVersions: z.number().int().nonnegative(),
+    totalCheckpoints: z.number().int().nonnegative(),
+    recordsBySource: z.record(z.string(), z.number().int().nonnegative()),
+    estimate: z
+      .object({
+        usageBytes: z.number().nonnegative().nullable(),
+        quotaBytes: z.number().nonnegative().nullable(),
+        supported: z.boolean(),
+      })
+      .strict(),
+    checkedAt: isoUtcTimestampSchema,
+  })
+  .strict();
+
+export type StorageStatisticsData = z.infer<typeof storageStatisticsDataSchema>;
+
+export const listRecordsDataSchema = z
+  .object({
+    items: z.array(financialRecordSchema),
+    total: z.number().int().nonnegative(),
+    offset: z.number().int().nonnegative(),
+    limit: z.number().int().positive(),
+    hasMore: z.boolean(),
+  })
+  .strict();
+
+export type ListRecordsData = z.infer<typeof listRecordsDataSchema>;
+
+export const getRecordDataSchema = z
+  .object({
+    record: financialRecordSchema.nullable(),
+  })
+  .strict();
+
+export type GetRecordData = z.infer<typeof getRecordDataSchema>;
+
+export const recordVersionItemSchema = z
+  .object({
+    recordId: z.string().min(1),
+    version: z.number().int().positive(),
+    contentHash: z.string().min(1),
+    recordedAt: isoUtcTimestampSchema,
+    snapshot: financialRecordSchema,
+  })
+  .strict();
+
+export type RecordVersionItem = z.infer<typeof recordVersionItemSchema>;
+
+export const listRecordVersionsDataSchema = z
+  .object({
+    recordId: z.string().min(1),
+    versions: z.array(recordVersionItemSchema),
+  })
+  .strict();
+
+export type ListRecordVersionsData = z.infer<
+  typeof listRecordVersionsDataSchema
+>;
 
 export const createSuccessResponseSchema = <T extends z.ZodType>(
   dataSchema: T,

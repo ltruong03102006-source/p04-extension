@@ -1,18 +1,36 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { MockSourceAdapter } from '@/collectors/adapters/mock';
+import { ConcurrencyManager } from '@/collectors/concurrency';
+import {
+  CollectionLifecycleManager,
+  CollectionOrchestrator,
+} from '@/collectors/orchestrator';
+import { DEFAULT_COLLECTION_CONFIG } from '@/collectors/policies';
+import { SourceRateLimiter } from '@/collectors/rate-limit';
 import { SourceRegistry } from '@/collectors/registry';
+import { CollectionScheduler } from '@/collectors/scheduler';
+import { SourceWorker } from '@/collectors/workers';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
 import {
+  COLLECTION_ALARM_NAME,
+  ChromeAlarmScheduler,
+} from '@/infrastructure/scheduling';
+import {
   DATABASE_NAME,
   DATABASE_SCHEMA_VERSION,
+  DexieCheckpointRepository,
+  DexieCollectionRunRepository,
   DexieFinancialRecordRepository,
   DexieRecordVersionRepository,
+  DexieSettingsRepository,
+  DexieSourceStateRepository,
   FinancialCollectorDatabase,
   RecordPersistenceService,
   initializeDatabase,
 } from '@/persistence';
+import { MOCK_DEFAULT_SCOPE_ID } from '@/shared/constants/app';
 
 export default defineBackground(() => {
   const registry = new SourceRegistry();
@@ -22,9 +40,51 @@ export default defineBackground(() => {
   const hashService = new WebCryptoHashService();
   const recordRepository = new DexieFinancialRecordRepository(database);
   const versionRepository = new DexieRecordVersionRepository(database);
+  const checkpointRepository = new DexieCheckpointRepository(database);
+  const sourceStateRepository = new DexieSourceStateRepository(database);
+  const runRepository = new DexieCollectionRunRepository(database);
+  const settingsRepository = new DexieSettingsRepository(database);
   const persistenceService = new RecordPersistenceService({
     db: database,
     hashService,
+  });
+
+  const alarmScheduler = new ChromeAlarmScheduler(COLLECTION_ALARM_NAME);
+  const scheduler = new CollectionScheduler({
+    alarmScheduler,
+    listStates: () => sourceStateRepository.list(),
+    defaultPollingIntervalMs:
+      DEFAULT_COLLECTION_CONFIG.defaultPollingIntervalMs,
+  });
+  const rateLimiter = new SourceRateLimiter(DEFAULT_COLLECTION_CONFIG);
+  const concurrency = new ConcurrencyManager(DEFAULT_COLLECTION_CONFIG);
+  const worker = new SourceWorker({
+    registry,
+    persistence: persistenceService,
+    checkpointRepository,
+    sourceStateRepository,
+    runRepository,
+    rateLimiter,
+    config: DEFAULT_COLLECTION_CONFIG,
+  });
+  const orchestrator = new CollectionOrchestrator({
+    registry,
+    worker,
+    concurrency,
+    scheduler,
+    checkpointRepository,
+    sourceStateRepository,
+    runRepository,
+    config: DEFAULT_COLLECTION_CONFIG,
+    defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
+  });
+  const lifecycle = new CollectionLifecycleManager({
+    orchestrator,
+    scheduler,
+    settingsRepository,
+    sourceStateRepository,
+    runRepository,
+    defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
   });
 
   const routeMessage = createMessageRouter({
@@ -38,10 +98,21 @@ export default defineBackground(() => {
       recordRepository,
       versionRepository,
     },
+    lifecycle,
   });
 
   browser.runtime.onInstalled.addListener(() => {
-    return;
+    void initializeDatabase(database).then(() => lifecycle.handleStartup());
+  });
+
+  browser.runtime.onStartup.addListener(() => {
+    void initializeDatabase(database).then(() => lifecycle.handleStartup());
+  });
+
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === COLLECTION_ALARM_NAME) {
+      void initializeDatabase(database).then(() => lifecycle.handleAlarm());
+    }
   });
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {

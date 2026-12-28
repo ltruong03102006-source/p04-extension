@@ -10,7 +10,13 @@ import {
 import {
   listPersistedRecords,
   listRecordVersions,
+  pauseCollection,
+  resumeCollection,
+  runCollectionNow,
   runMockCollection,
+  startCollection,
+  stopCollection,
+  updateSourceEnabled,
 } from '@/infrastructure/browser/runtime-client';
 import type {
   MockCollectionData,
@@ -102,6 +108,20 @@ export const App = () => {
     setVersionHistory(response.data.versions);
   };
 
+  const handleEngineAction = async (
+    action: () => ReturnType<typeof startCollection>,
+  ): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    const response = await action();
+    setIsCollecting(false);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
+    await Promise.all([refreshExtensionState(), loadPersistedRecords()]);
+  };
+
   const storageError = snapshot.storageStatus?.error ?? null;
   const estimateText = snapshot.storageStats?.estimate.supported
     ? `${formatBytes(snapshot.storageStats.estimate.usageBytes)} / ${formatBytes(snapshot.storageStats.estimate.quotaBytes)}`
@@ -115,7 +135,7 @@ export const App = () => {
             {snapshot.systemStatus?.name ?? APP_NAME}
           </h1>
           <p className="panel-subtitle">
-            Phase 2 Storage &amp; Identity &middot; v
+            Phase 3 Collector Engine &middot; v
             {snapshot.systemStatus?.version ?? APP_VERSION}
           </p>
         </div>
@@ -174,6 +194,167 @@ export const App = () => {
             </strong>
             <p>{snapshot.error.message}</p>
           </div>
+        )}
+      </section>
+
+      <section className="section" aria-labelledby="engine-heading">
+        <h2 id="engine-heading" className="section-title">
+          Collector Engine
+        </h2>
+        <dl className="overview-grid">
+          <div className="overview-item">
+            <dt>Desired State</dt>
+            <dd className="mono-text">
+              {snapshot.engineStatus?.desiredState ?? 'stopped'}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Active Jobs</dt>
+            <dd>{snapshot.engineStatus?.activeJobCount ?? 0}</dd>
+          </div>
+          <div className="overview-item">
+            <dt>Next Scheduled</dt>
+            <dd className="mono-text">
+              {snapshot.engineStatus?.nextScheduledAt ?? 'None'}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Last Successful</dt>
+            <dd className="mono-text">
+              {snapshot.engineStatus?.sources[0]?.lastSuccessfulRunAt ?? 'None'}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="scenario-controls">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleEngineAction(startCollection);
+            }}
+          >
+            Start
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleEngineAction(pauseCollection);
+            }}
+          >
+            Pause
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleEngineAction(resumeCollection);
+            }}
+          >
+            Resume
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleEngineAction(stopCollection);
+            }}
+          >
+            Stop
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleEngineAction(() => runCollectionNow());
+            }}
+          >
+            Run Now
+          </button>
+        </div>
+
+        {snapshot.engineStatus && snapshot.engineStatus.sources.length > 0 && (
+          <ul className="source-list">
+            {snapshot.engineStatus.sources.map((src) => (
+              <li key={`${src.sourceId}:${src.scopeId}`} className="source-item">
+                <div className="source-item-header">
+                  <span className="source-name">
+                    {src.sourceId} ({src.scopeId})
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={isCollecting}
+                    onClick={() => {
+                      void handleEngineAction(() =>
+                        updateSourceEnabled(src.sourceId, !src.enabled),
+                      );
+                    }}
+                  >
+                    {src.enabled ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+                <div className="record-meta">
+                  <span>
+                    Status: {src.status} &middot; Retries: {src.retryAttempt}
+                  </span>
+                  {src.cooldownUntil && (
+                    <span>Cooldown until: {src.cooldownUntil}</span>
+                  )}
+                  {src.lastError && (
+                    <span>
+                      Last error: {src.lastError.code} ({src.lastError.message})
+                    </span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="section" aria-labelledby="runs-heading">
+        <h2 id="runs-heading" className="section-title">
+          Recent Collection Runs
+        </h2>
+        {snapshot.recentRuns.length === 0 ? (
+          <p className="muted-text">No collection runs recorded yet.</p>
+        ) : (
+          <ul className="record-list">
+            {snapshot.recentRuns.map((run) => (
+              <li key={run.runId} className="record-card">
+                <div className="record-header">
+                  <strong>
+                    {run.sourceId} &middot; {run.mode}
+                  </strong>
+                  <span className="version-pill">{run.status}</span>
+                </div>
+                <div className="record-meta">
+                  <span>
+                    Trigger: {run.trigger} &middot; Attempt: {run.attempt}
+                  </span>
+                  <span>
+                    Inserted: {run.metrics.insertedCount} &middot; Updated:{' '}
+                    {run.metrics.updatedCount} &middot; Unchanged:{' '}
+                    {run.metrics.unchangedCount} &middot; Skipped:{' '}
+                    {run.metrics.prefetchSkippedCount} &middot; Failed:{' '}
+                    {run.metrics.failedCount}
+                  </span>
+                  <span>
+                    Requests: {run.metrics.requestCount} &middot; Duration:{' '}
+                    {run.metrics.durationMs}ms &middot; Checkpoint:{' '}
+                    {run.metrics.checkpointCommitted ? 'committed' : 'none'}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

@@ -220,6 +220,10 @@ export interface RecordPersistencePort {
   persistWithCheckpoint(
     inputs: readonly PersistRecordInput[],
     checkpoint: CollectionCheckpoint,
+    ownershipGuard?: {
+      readonly ownerId: string;
+      readonly generation: number;
+    },
   ): Promise<BatchPersistenceResult>;
   lookupPrefetchStatus(
     reference: SourceItemReference,

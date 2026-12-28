@@ -482,6 +482,10 @@ export class RecordPersistenceService implements RecordPersistencePort {
   async persistWithCheckpoint(
     inputs: readonly PersistRecordInput[],
     checkpoint: CollectionCheckpoint,
+    ownershipGuard?: {
+      readonly ownerId: string;
+      readonly generation: number;
+    },
   ): Promise<BatchPersistenceResult> {
     try {
       const preparedItems: PreparedPersistRecord[] = [];
@@ -497,8 +501,27 @@ export class RecordPersistenceService implements RecordPersistencePort {
           this.db.recordIdentities,
           this.db.recordVersions,
           this.db.checkpoints,
+          this.db.sourceStates,
         ],
         async () => {
+          if (ownershipGuard) {
+            const state = await this.db.sourceStates.get([
+              checkpoint.sourceId,
+              checkpoint.scopeId,
+            ]);
+            if (
+              !state ||
+              state.leaseOwnerId !== ownershipGuard.ownerId ||
+              state.leaseGeneration !== ownershipGuard.generation
+            ) {
+              throw createPersistenceError(
+                'STALE_LEASE_OWNERSHIP',
+                'STORAGE_ERROR',
+                'Job lost execution ownership before committing checkpoint.',
+                { sourceId: checkpoint.sourceId },
+              );
+            }
+          }
           const results: PersistenceResult[] = [];
           for (const prepared of preparedItems) {
             results.push(await this.applyPreparedInTransaction(prepared));

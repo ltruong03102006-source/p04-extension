@@ -29,6 +29,14 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 - `core/validation/` — Shared JSON-safety, canonical JSON serialization (`stableStringify`), and ISO 8601 UTC timestamp / HTTP URL validators.
 - `persistence/` — Dexie.js IndexedDB database (`financial-data-collector`), entities, repositories, persistence errors, and transactional `RecordPersistenceService`.
 - `infrastructure/crypto/` — Web Crypto API `SHA-256` implementation of `HashService`.
+- `collectors/orchestrator/` — `CollectionOrchestrator` and `CollectionLifecycleManager` coordinating immediate, incremental, and catch-up collection.
+- `collectors/scheduler/` — `CollectionScheduler` and `AlarmScheduler` port.
+- `collectors/workers/` — `SourceWorker` executing bounded paginated collection with rate limiting, retries, timeouts, and guarded checkpoint commits.
+- `collectors/concurrency/` — Fair bounded `ConcurrencyManager` (global and per-source limits).
+- `collectors/rate-limit/` — Per-source request-level `SourceRateLimiter`.
+- `collectors/retry/` — Structured error classification and exponential backoff (`Retry-After`-aware).
+- `collectors/policies/` — Configurable defaults (`DEFAULT_COLLECTION_CONFIG`), triggers, and metrics contracts.
+- `infrastructure/scheduling/` — `ChromeAlarmScheduler` wrapping `browser.alarms` (single centralized alarm `fdc-collection-tick`).
 - `collectors/contracts/` — Capability-based `SourceAdapter` interfaces and descriptors.
 - `collectors/registry/` — `SourceRegistry` for registration, resolution, duplicate detection, and capability lookup.
 - `collectors/adapters/mock/` — Deterministic `MockSourceAdapter` and fixture data.

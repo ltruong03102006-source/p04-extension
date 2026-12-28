@@ -1,4 +1,10 @@
-import type { ContentType, FinancialRecord } from '@/core/contracts';
+import type {
+  CollectionMode,
+  ContentType,
+  FinancialRecord,
+  SourceStatus,
+} from '@/core/contracts';
+import type { StructuredError } from '@/core/errors';
 import type { IdentityKind } from '@/core/identity';
 import type { JsonObject, JsonValue } from '@/core/validation';
 
@@ -48,4 +54,70 @@ export interface SettingEntity {
   readonly key: string;
   readonly value: JsonValue;
   readonly updatedAt: string;
+}
+
+export interface SourceStateEntity {
+  readonly sourceId: string;
+  readonly scopeId: string;
+  readonly enabled: boolean;
+  readonly status: SourceStatus;
+  readonly nextRunAt: string | null;
+  readonly cooldownUntil: string | null;
+  readonly lastRunAt: string | null;
+  readonly lastSuccessfulRunAt: string | null;
+  readonly retryAttempt: number;
+  readonly consecutiveFailures: number;
+  readonly leaseOwnerId: string | null;
+  readonly leaseExpiresAt: string | null;
+  readonly leaseGeneration: number;
+  readonly continuationCursor: string | null;
+  readonly catchUpIncomplete: boolean;
+  readonly lastError: StructuredError | null;
+  readonly updatedAt: string;
+}
+
+export interface CollectionRunMetricsEntity {
+  readonly discoveredCount: number;
+  readonly fetchedCount: number;
+  readonly insertedCount: number;
+  readonly updatedCount: number;
+  readonly unchangedCount: number;
+  readonly prefetchSkippedCount: number;
+  readonly failedCount: number;
+  readonly requestCount: number;
+  readonly retryCount: number;
+  readonly durationMs: number;
+  readonly checkpointCommitted: boolean;
+  readonly catchUpIncomplete: boolean;
+}
+
+export type CollectionRunStatusEntity =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted';
+
+export type CollectionRunTriggerEntity =
+  | 'user_start'
+  | 'user_resume'
+  | 'manual_run'
+  | 'scheduled_alarm'
+  | 'browser_startup'
+  | 'recovery';
+
+export interface CollectionRunEntity {
+  readonly runId: string;
+  readonly sourceId: string;
+  readonly scopeId: string;
+  readonly mode: CollectionMode;
+  readonly trigger: CollectionRunTriggerEntity;
+  readonly status: CollectionRunStatusEntity;
+  readonly attempt: number;
+  readonly startedAt: string;
+  readonly completedAt: string | null;
+  readonly metrics: CollectionRunMetricsEntity;
+  readonly error: StructuredError | null;
+  readonly leaseGeneration: number;
 }

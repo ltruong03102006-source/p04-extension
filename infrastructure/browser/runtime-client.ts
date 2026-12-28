@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { createStructuredError, createValidationError } from '@/core/errors';
 import type { ContentType } from '@/core/contracts';
 import {
+  collectionEngineStatusDataSchema,
+  collectionRunsDataSchema,
   createErrorResponse,
   createSuccessResponseSchema,
   errorResponseSchema,
@@ -14,6 +16,8 @@ import {
   storageStatisticsDataSchema,
   storageStatusDataSchema,
   systemStatusDataSchema,
+  type CollectionEngineStatusData,
+  type CollectionRunsData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -106,6 +110,75 @@ export const listRecordVersions = (
   sendTypedMessage(
     { type: 'records.list_versions', payload: { recordId } },
     listRecordVersionsDataSchema,
+  );
+
+export const startCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.start' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const stopCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.stop' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const pauseCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.pause' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const resumeCollection = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.resume' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const runCollectionNow = (
+  sourceId?: string,
+): Promise<MessageResponse<CollectionEngineStatusData>> =>
+  sendTypedMessage(
+    sourceId !== undefined
+      ? { type: 'collection.run_now', payload: { sourceId } }
+      : { type: 'collection.run_now' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const getCollectionStatus = (): Promise<
+  MessageResponse<CollectionEngineStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'collection.get_status' },
+    collectionEngineStatusDataSchema,
+  );
+
+export const listCollectionRuns = (
+  limit?: number,
+): Promise<MessageResponse<CollectionRunsData>> =>
+  sendTypedMessage(
+    limit !== undefined
+      ? { type: 'collection.get_runs', payload: { limit } }
+      : { type: 'collection.get_runs' },
+    collectionRunsDataSchema,
+  );
+
+export const updateSourceEnabled = (
+  sourceId: string,
+  enabled: boolean,
+): Promise<MessageResponse<CollectionEngineStatusData>> =>
+  sendTypedMessage(
+    { type: 'sources.update_config', payload: { sourceId, enabled } },
+    collectionEngineStatusDataSchema,
   );
 
 export interface RunMockCollectionOptions {

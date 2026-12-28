@@ -9,7 +9,7 @@ export default defineConfig({
     name: 'Financial Data Collector',
     description: 'Local-first financial data collector extension foundation.',
     version: '0.1.0',
-    permissions: ['sidePanel'],
+    permissions: ['sidePanel', 'alarms'],
   },
   vite: () => ({
     resolve: {

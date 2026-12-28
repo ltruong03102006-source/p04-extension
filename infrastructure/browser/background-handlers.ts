@@ -1,6 +1,7 @@
 import { financialRecordSchema } from '@/core/contracts';
 import { createStructuredError, createValidationError } from '@/core/errors';
 import { buildMockScenarioRecords } from '@/collectors/adapters/mock';
+import type { CollectionLifecycleManager } from '@/collectors/orchestrator';
 import { SourceRegistry, SourceRegistryError } from '@/collectors/registry';
 import {
   DATABASE_NAME,
@@ -26,6 +27,8 @@ import {
   createSuccessResponse,
   isTrustedExtensionSender,
   runtimeMessageSchema,
+  type CollectionEngineStatusData,
+  type CollectionRunsData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -47,6 +50,8 @@ export type AnyMessageResponse = MessageResponse<
   | ListRecordsData
   | GetRecordData
   | ListRecordVersionsData
+  | CollectionEngineStatusData
+  | CollectionRunsData
 >;
 
 export interface PersistenceHandlerDependencies {
@@ -62,6 +67,7 @@ export interface MessageRouterDependencies {
   readonly registry: SourceRegistry;
   readonly extensionId: string | undefined;
   readonly persistence?: PersistenceHandlerDependencies;
+  readonly lifecycle?: CollectionLifecycleManager;
   readonly now?: () => string;
 }
 
@@ -81,6 +87,21 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
     }
     await deps.persistence.ensureReady();
     return deps.persistence;
+  };
+
+  const requireLifecycle = async (): Promise<CollectionLifecycleManager> => {
+    await requirePersistence();
+    if (!deps.lifecycle) {
+      throw new PersistenceError(
+        createStructuredError({
+          code: 'LIFECYCLE_NOT_CONFIGURED',
+          category: 'INTERNAL_ERROR',
+          message: 'Collection lifecycle manager is not configured.',
+          retryable: false,
+        }),
+      );
+    }
+    return deps.lifecycle;
   };
 
   return async (
@@ -242,6 +263,88 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
               recordedAt: item.recordedAt,
               snapshot: item.snapshot,
             })),
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.start': {
+          const lifecycle = await requireLifecycle();
+          const result = await lifecycle.start();
+          const data: CollectionEngineStatusData = {
+            ...result.status,
+            sources: [...result.status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.stop': {
+          const lifecycle = await requireLifecycle();
+          const result = await lifecycle.stop();
+          const data: CollectionEngineStatusData = {
+            ...result.status,
+            sources: [...result.status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.pause': {
+          const lifecycle = await requireLifecycle();
+          const result = await lifecycle.pause();
+          const data: CollectionEngineStatusData = {
+            ...result.status,
+            sources: [...result.status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.resume': {
+          const lifecycle = await requireLifecycle();
+          const result = await lifecycle.resume();
+          const data: CollectionEngineStatusData = {
+            ...result.status,
+            sources: [...result.status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.run_now': {
+          const lifecycle = await requireLifecycle();
+          const result = await lifecycle.runNow(message.payload?.sourceId);
+          const data: CollectionEngineStatusData = {
+            ...result.status,
+            sources: [...result.status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.get_status': {
+          const lifecycle = await requireLifecycle();
+          const status = await lifecycle.getStatus();
+          const data: CollectionEngineStatusData = {
+            ...status,
+            sources: [...status.sources],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'collection.get_runs': {
+          const lifecycle = await requireLifecycle();
+          const runs = await lifecycle.listRecentRuns(message.payload?.limit);
+          const data: CollectionRunsData = {
+            runs: [...runs],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'sources.update_config': {
+          const lifecycle = await requireLifecycle();
+          const status = await lifecycle.setSourceEnabled(
+            message.payload.sourceId,
+            message.payload.enabled,
+          );
+          const data: CollectionEngineStatusData = {
+            ...status,
+            sources: [...status.sources],
           };
           return createSuccessResponse(data);
         }

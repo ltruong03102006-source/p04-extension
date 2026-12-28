@@ -1,11 +1,13 @@
 import Dexie, { type Table } from 'dexie';
 import type {
   CheckpointEntity,
+  CollectionRunEntity,
   RecordEntity,
   RecordIdentityEntity,
   RecordVersionEntity,
   SettingEntity,
   SourceEntity,
+  SourceStateEntity,
 } from '../entities/entities';
 import { createPersistenceError, mapToPersistenceError } from '../errors/persistence-error';
 import { DATABASE_NAME, DATABASE_SCHEMA_VERSION } from './database-config';
@@ -17,9 +19,21 @@ export class FinancialCollectorDatabase extends Dexie {
   checkpoints!: Table<CheckpointEntity, [string, string]>;
   sources!: Table<SourceEntity, string>;
   settings!: Table<SettingEntity, string>;
+  sourceStates!: Table<SourceStateEntity, [string, string]>;
+  collectionRuns!: Table<CollectionRunEntity, string>;
 
   constructor(databaseName: string = DATABASE_NAME) {
     super(databaseName);
+    this.version(1).stores({
+      records:
+        'id, sourceId, type, publishedAt, firstCollectedAt, lastCollectedAt, [sourceId+type], [sourceId+publishedAt]',
+      recordIdentities:
+        'identityKey, recordId, sourceId, [sourceId+contentType]',
+      recordVersions: '[recordId+version], recordId, recordedAt',
+      checkpoints: '[sourceId+scopeId], sourceId',
+      sources: 'sourceId, enabled',
+      settings: 'key',
+    });
     this.version(DATABASE_SCHEMA_VERSION).stores({
       records:
         'id, sourceId, type, publishedAt, firstCollectedAt, lastCollectedAt, [sourceId+type], [sourceId+publishedAt]',
@@ -29,6 +43,8 @@ export class FinancialCollectorDatabase extends Dexie {
       checkpoints: '[sourceId+scopeId], sourceId',
       sources: 'sourceId, enabled',
       settings: 'key',
+      sourceStates: '[sourceId+scopeId], sourceId, nextRunAt, leaseOwnerId',
+      collectionRuns: 'runId, sourceId, [sourceId+scopeId], status, startedAt',
     });
   }
 }

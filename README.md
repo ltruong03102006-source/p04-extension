@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 2 Status:** The repository now includes **Phase 1 (Foundation, Architecture & Contracts)** and **Phase 2 (Persistent Storage & Identity)**. No real websites are crawled, no scheduler/outbox is implemented yet, and no data is sent to any backend.
+> **Phase 3 Status:** The repository now includes **Phase 1 (Foundation, Architecture & Contracts)**, **Phase 2 (Persistent Storage & Identity)**, and **Phase 3 (Collector Engine & Collection Orchestration)**. Real websites are still out of scope; only deterministic mock sources run locally with zero backend dependency.
 
 ## Architecture Overview
 
@@ -202,6 +202,37 @@ Deferred stores for future phases (`outbox`, `deliveries`, `exportBatches`, `col
 4. Verify rows in `records`, `recordIdentities`, and `recordVersions`. Reload the extension and confirm data remains intact.
 
 > **Storage Limitation:** IndexedDB is local browser storage, not a permanent backup. Uninstalling the extension, clearing profile data, or browser eviction can remove stored records.
+
+## Phase 3: Collector Engine & Collection Orchestration
+
+### Database Migration (v1 → v2, non-destructive)
+
+Existing Phase 2 stores (`records`, `recordIdentities`, `recordVersions`, `checkpoints`, `sources`, `settings`) are preserved intact. Schema v2 adds:
+
+| Object Store | Primary Key | Indexes | Purpose |
+| --- | --- | --- | --- |
+| `sourceStates` | `[sourceId+scopeId]` | `sourceId`, `nextRunAt`, `leaseOwnerId` | Persistent scheduling, retry, cooldown, continuation cursor, and single-flight lease ownership |
+| `collectionRuns` | `runId` | `sourceId`, `[sourceId+scopeId]`, `status`, `startedAt` | Run history with real metrics and error details |
+
+### Permissions
+
+Phase 3 adds only the `alarms` permission alongside `sidePanel` to schedule wake-up ticks via a single centralized Chrome Alarm (`fdc-collection-tick`). No `host_permissions` or `<all_urls>` are requested.
+
+### Engine Architecture & Policies
+
+- **Lifecycle (`CollectionLifecycleManager`):** Supports idempotent `start`, `stop`, `pause`, `resume`, `runNow`, and `getStatus`. Persists `desiredState` (`running` | `paused` | `stopped`) in `settings`. `start` and `resume` trigger **Immediate Collection**. `runNow` never flips `desiredState`.
+- **Single-flight Lease Ownership:** Atomic `acquireLease` on `sourceStates` with unique `leaseOwnerId`, `leaseExpiresAt`, and monotonically increasing `leaseGeneration`. `persistWithCheckpoint` re-verifies ownership inside the same `rw` transaction so stale jobs can never overwrite newer checkpoints.
+- **Concurrency (`ConcurrencyManager`):** Bounded `globalConcurrency` (default `3`) and `perSourceConcurrency` (default `1`) with fair round-robin scheduling and queue cancellation.
+- **Retry & Rate Limiting:** Exponential backoff with jitter (`base: 5s`, `max: 5m`, `maxRetries: 3`), honors longer `Retry-After` values, skips retries on cancellation/permission/validation errors, and enforces per-source request-level intervals/windows/cooldowns.
+- **MV3 Recovery:** Top-level synchronous listeners for `onInstalled`, `onStartup`, `alarms.onAlarm`, and `onMessage`. On wake-up, expired leases are marked `interrupted` while keeping committed checkpoints intact. Only resumes automatic collection when `desiredState === 'running'`.
+
+### Verifying in Chrome
+
+1. Run `npm run build` and load `.output/chrome-mv3` in `chrome://extensions`.
+2. Open the Side Panel → click **Start** to trigger Immediate Collection and verify `Desired State: running` and a scheduled alarm timestamp.
+3. Inspect **Recent Collection Runs** for real metrics (`Inserted`, `Updated`, `Unchanged`, `Skipped`, `Failed`, `Requests`, `Duration`, `Checkpoint`).
+4. Click **Pause** or **Stop**, reload the extension, and confirm collection does not auto-restart.
+5. Open **Inspect views: service worker** → DevTools **Application** → **IndexedDB** → `financial-data-collector` to inspect `sourceStates` and `collectionRuns`.
 
 ## Roadmap
 

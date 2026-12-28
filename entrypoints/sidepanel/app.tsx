@@ -343,7 +343,8 @@ export const App = () => {
                     Inserted: {run.metrics.insertedCount} &middot; Updated:{' '}
                     {run.metrics.updatedCount} &middot; Unchanged:{' '}
                     {run.metrics.unchangedCount} &middot; Skipped:{' '}
-                    {run.metrics.prefetchSkippedCount} &middot; Failed:{' '}
+                    {run.metrics.prefetchSkippedCount} &middot; Invalid:{' '}
+                    {run.metrics.invalidCount} &middot; Failed:{' '}
                     {run.metrics.failedCount}
                   </span>
                   <span>

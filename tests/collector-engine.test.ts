@@ -541,6 +541,7 @@ describe('Collector Engine integration', () => {
         updatedCount: 0,
         unchangedCount: 0,
         prefetchSkippedCount: 0,
+        invalidCount: 0,
         failedCount: 0,
         requestCount: 0,
         retryCount: 0,

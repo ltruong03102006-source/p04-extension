@@ -83,6 +83,7 @@ export interface CollectionRunMetricsEntity {
   readonly updatedCount: number;
   readonly unchangedCount: number;
   readonly prefetchSkippedCount: number;
+  readonly invalidCount: number;
   readonly failedCount: number;
   readonly requestCount: number;
   readonly retryCount: number;

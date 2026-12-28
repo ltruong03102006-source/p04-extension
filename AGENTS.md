@@ -29,6 +29,7 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 - `core/validation/` — Shared JSON-safety, canonical JSON serialization (`stableStringify`), and ISO 8601 UTC timestamp / HTTP URL validators.
 - `persistence/` — Dexie.js IndexedDB database (`financial-data-collector`), entities, repositories, persistence errors, and transactional `RecordPersistenceService`.
 - `infrastructure/crypto/` — Web Crypto API `SHA-256` implementation of `HashService`.
+- `collectors/pipeline/` — Shared `ProcessingPipeline` (validation, URL normalization, provenance/credential guards, pre-fetch revalidation decisions, atomic persistence/checkpoint handoff).
 - `collectors/orchestrator/` — `CollectionOrchestrator` and `CollectionLifecycleManager` coordinating immediate, incremental, and catch-up collection.
 - `collectors/scheduler/` — `CollectionScheduler` and `AlarmScheduler` port.
 - `collectors/workers/` — `SourceWorker` executing bounded paginated collection with rate limiting, retries, timeouts, and guarded checkpoint commits.

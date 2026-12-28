@@ -372,6 +372,7 @@ export const collectionRunItemSchema = z
         updatedCount: z.number().int().nonnegative(),
         unchangedCount: z.number().int().nonnegative(),
         prefetchSkippedCount: z.number().int().nonnegative(),
+        invalidCount: z.number().int().nonnegative(),
         failedCount: z.number().int().nonnegative(),
         requestCount: z.number().int().nonnegative(),
         retryCount: z.number().int().nonnegative(),

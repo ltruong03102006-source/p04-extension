@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 3 Status:** The repository now includes **Phase 1 (Foundation, Architecture & Contracts)**, **Phase 2 (Persistent Storage & Identity)**, and **Phase 3 (Collector Engine & Collection Orchestration)**. Real websites are still out of scope; only deterministic mock sources run locally with zero backend dependency.
+> **Phase 4 Status:** The repository now includes **Phase 1 (Contracts)**, **Phase 2 (Persistent Storage & Identity)**, **Phase 3 (Collector Engine)**, and **Phase 4 (Processing Pipeline)**. Real websites are still out of scope; no Outbox, File Export, or Backend integration is implemented yet.
 
 ## Architecture Overview
 
@@ -233,6 +233,16 @@ Phase 3 adds only the `alarms` permission alongside `sidePanel` to schedule wake
 3. Inspect **Recent Collection Runs** for real metrics (`Inserted`, `Updated`, `Unchanged`, `Skipped`, `Failed`, `Requests`, `Duration`, `Checkpoint`).
 4. Click **Pause** or **Stop**, reload the extension, and confirm collection does not auto-restart.
 5. Open **Inspect views: service worker** → DevTools **Application** → **IndexedDB** → `financial-data-collector` to inspect `sourceStates` and `collectionRuns`.
+
+## Phase 4: Processing Pipeline
+
+- **`collectors/pipeline/processing-pipeline.ts`:** Single shared processing path integrated into `SourceWorker` (eliminating duplicate inline normalization):
+  - Validates `RawSourceRecord` via Zod (`rawSourceRecordSchema`).
+  - Runs `adapter.normalize(...)`, normalizes `canonicalUrl` (`normalizeCanonicalUrl`), and validates canonical `FinancialRecord` (`financialRecordSchema`).
+  - Verifies source provenance (`normalized.sourceId === rawRecord.sourceId`) and rejects disallowed sensitive metadata keys (`cookie`, `authorization`, `accessToken`, `sessionToken`, `password`, `secret`, `apiKey`) with `SENSITIVE_DATA_REJECTED`.
+  - Evaluates pre-fetch decisions (`fetch` | `skip` | `conflict`) with bounded `revalidationIntervalMs` (default `1h`) so known records are never skipped permanently.
+  - Refuses to advance checkpoints whenever a batch contains invalid records or unresolved conflicts.
+  - Tracks `invalidCount` alongside `discovered`, `fetched`, `prefetchSkipped`, `inserted`, `updated`, `unchanged`, and `failed` in `collectionRuns` metrics.
 
 ## Roadmap
 

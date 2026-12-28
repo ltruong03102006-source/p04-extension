@@ -1,9 +1,7 @@
 import {
   CHECKPOINT_SCHEMA_VERSION,
-  financialRecordSchema,
   type CollectionCheckpoint,
   type CollectionMode,
-  type FinancialRecord,
   type RawSourceRecord,
   type SourceItemReference,
 } from '@/core/contracts';
@@ -18,7 +16,6 @@ import {
   type CollectionRunEntity,
   type DexieCollectionRunRepository,
   type DexieSourceStateRepository,
-  type PersistRecordInput,
   type RecordPersistencePort,
 } from '@/persistence';
 import type {
@@ -26,6 +23,7 @@ import type {
   DiscoverableSourceAdapter,
   SourceAdapter,
 } from '../contracts';
+import { ProcessingPipeline } from '../pipeline';
 import {
   createEmptyRunMetrics,
   type CollectionConfig,
@@ -85,25 +83,6 @@ const isDetailFetchable = (
   adapter.capabilities.supportsDetailFetch &&
   'fetchDetail' in adapter &&
   typeof adapter.fetchDetail === 'function';
-
-const toPersistInput = (
-  record: FinancialRecord,
-  collectedAt: string,
-): PersistRecordInput => ({
-  sourceId: record.sourceId,
-  externalId: record.externalId,
-  identityScope: null,
-  type: record.type,
-  title: record.title,
-  content: record.content,
-  canonicalUrl: record.canonicalUrl,
-  author: record.author,
-  parentId: record.parentId,
-  publishedAt: record.publishedAt,
-  sourceUpdatedAt: record.sourceUpdatedAt,
-  collectedAt,
-  metadata: record.metadata,
-});
 
 const classifyError = (
   error: unknown,
@@ -182,12 +161,14 @@ let runCounter = 0;
 export class SourceWorker {
   private readonly now: () => number;
   private readonly createRunId: () => string;
+  private readonly pipeline: ProcessingPipeline;
 
   constructor(private readonly deps: SourceWorkerDependencies) {
     this.now = deps.now ?? (() => Date.now());
     this.createRunId =
       deps.createRunId ??
       (() => `run_${this.now()}_${(runCounter += 1)}`);
+    this.pipeline = new ProcessingPipeline(deps.persistence);
   }
 
   async execute(input: RunSourceJobInput): Promise<RunSourceJobResult> {
@@ -339,15 +320,19 @@ export class SourceWorker {
 
           const fetchedRaw: RawSourceRecord[] = [];
           for (const ref of refs.slice(0, remaining)) {
-            const lookup = await this.deps.persistence.lookupPrefetchStatus(ref);
-            if (lookup.status === 'known') {
+            const decision = await this.pipeline.shouldFetchReference(ref, {
+              revalidationIntervalMs: this.deps.config.revalidationIntervalMs,
+              lastCollectedAt: checkpoint?.lastSuccessfulCollectedAt ?? null,
+              nowMs: this.now(),
+            });
+            if (decision === 'skip') {
               metrics = {
                 ...metrics,
                 prefetchSkippedCount: metrics.prefetchSkippedCount + 1,
               };
               continue;
             }
-            if (lookup.status === 'identity-conflict') {
+            if (decision === 'conflict') {
               throw createStructuredError({
                 code: 'IDENTITY_CONFLICT',
                 category: 'IDENTITY_ERROR',
@@ -419,28 +404,7 @@ export class SourceWorker {
           seenCursors.add(nextCursor);
         }
 
-        const normalizedInputs: PersistRecordInput[] = [];
-        for (const raw of pageRawRecords) {
-          const normalized = financialRecordSchema.parse(adapter.normalize(raw));
-          normalizedInputs.push(toPersistInput(normalized, collectedAt));
-          if (normalized.externalId !== null) {
-            lastSeenExternalId = normalized.externalId;
-          }
-          if (
-            normalized.publishedAt !== null &&
-            (highWatermark === null ||
-              Date.parse(normalized.publishedAt) > Date.parse(highWatermark))
-          ) {
-            highWatermark = normalized.publishedAt;
-          }
-        }
-
-        metrics = {
-          ...metrics,
-          fetchedCount: metrics.fetchedCount + normalizedInputs.length,
-        };
-
-        const nextCheckpoint: CollectionCheckpoint = {
+        const baseCheckpoint: CollectionCheckpoint = {
           schemaVersion: CHECKPOINT_SCHEMA_VERSION,
           sourceId: input.sourceId,
           scopeId: input.scopeId,
@@ -450,23 +414,44 @@ export class SourceWorker {
           lastSuccessfulCollectedAt: collectedAt,
         };
 
-        const batchResult = await this.deps.persistence.persistWithCheckpoint(
-          normalizedInputs,
-          nextCheckpoint,
-          { ownerId: runId, generation },
-        );
+        const pipelineResult = await this.pipeline.processBatch({
+          rawRecords: pageRawRecords,
+          adapter,
+          collectedAt,
+          checkpoint: baseCheckpoint,
+          ownershipGuard: { ownerId: runId, generation },
+        });
 
         metrics = {
           ...metrics,
-          insertedCount: metrics.insertedCount + batchResult.inserted,
-          updatedCount: metrics.updatedCount + batchResult.updated,
-          unchangedCount: metrics.unchangedCount + batchResult.unchanged,
-          failedCount: metrics.failedCount + batchResult.failed,
-          checkpointCommitted: true,
+          fetchedCount: metrics.fetchedCount + pipelineResult.validCount,
+          invalidCount: metrics.invalidCount + pipelineResult.invalidCount,
+          insertedCount: metrics.insertedCount + pipelineResult.insertedCount,
+          updatedCount: metrics.updatedCount + pipelineResult.updatedCount,
+          unchangedCount:
+            metrics.unchangedCount + pipelineResult.unchangedCount,
+          failedCount: metrics.failedCount + pipelineResult.failedCount,
+          checkpointCommitted: pipelineResult.checkpointCommitted,
         };
 
+        if (pipelineResult.invalidCount > 0) {
+          throw (
+            pipelineResult.errors[0] ??
+            createStructuredError({
+              code: 'INVALID_RECORD',
+              category: 'VALIDATION_ERROR',
+              message: 'Batch contained invalid records.',
+              sourceId: input.sourceId,
+              retryable: false,
+            })
+          );
+        }
+
+        highWatermark = pipelineResult.highWatermark;
+        lastSeenExternalId = pipelineResult.lastSeenExternalId;
+
         pagesProcessed += 1;
-        totalRecordsProcessed += normalizedInputs.length;
+        totalRecordsProcessed += pipelineResult.validCount;
         cursor = nextCursor;
         hasMore = pageHasMore && pageRawRecords.length > 0;
       }

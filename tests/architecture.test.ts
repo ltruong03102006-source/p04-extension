@@ -184,6 +184,6 @@ describe('Architecture verification', () => {
     expect(configSource).not.toContain('debugger');
     expect(configSource).not.toContain('history');
     expect(configSource).not.toContain('unlimitedStorage');
-    expect(configSource).not.toContain('host_permissions');
+    expect(configSource).toContain('https://cafef.vn/*');
   });
 });

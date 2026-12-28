@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 5 Status:** The repository now includes **Phase 1 (Contracts)**, **Phase 2 (Persistent Storage & Identity)**, **Phase 3 (Collector Engine)**, **Phase 4 (Processing Pipeline)**, and **Phase 5 (Persistent Outbox & File Delivery)**. Real website adapters and Backend API Sink are not implemented yet.
+> **Phase 6 Status:** The repository now includes **Phases 1–5** plus **Phase 6 (CafeF Source Integration)** using CafeF's verified public RSS 2.0 feeds and JSON-LD article pages (`host_permissions: ["https://cafef.vn/*"]`). FireAnt, 24HMoney, Social, and Backend API Sink are not implemented yet.
 
 ## Architecture Overview
 
@@ -271,6 +271,17 @@ Phase 5 adds only the `downloads` permission (`["sidePanel", "alarms", "download
   - `replay`: Re-exports durable `CollectionEvent`s without altering incremental delivery state.
 - **Download Lifecycle Safety:** Events are marked `delivered` only when Chrome reports `state === 'complete'` (either immediately or via `browser.downloads.onChanged`). Cancelled/interrupted downloads remain retryable/failed.
 - **Backend Readiness:** `file-export` delivery never marks an event delivered for future sinks (e.g., `backend-api`). No records or events are deleted after file export.
+
+## Phase 6: CafeF Source Integration
+
+- **Verified Public RSS 2.0 Feeds:**
+  - `thi-truong-chung-khoan`: `https://cafef.vn/thi-truong-chung-khoan.rss`
+  - `doanh-nghiep`: `https://cafef.vn/doanh-nghiep.rss`
+  - `tai-chinh-ngan-hang`: `https://cafef.vn/tai-chinh-ngan-hang.rss`
+  - `home`: `https://cafef.vn/home.rss`
+- **Article Detail Extraction:** Uses MV3 Service Worker-compatible parsing (no `DOMParser`), preferring JSON-LD `NewsArticle` (`mainEntityOfPage`, `headline`, `description`, `image`, `datePublished`, `dateModified`, `author`) + `BreadcrumbList` category + `.detail-content` body text. Marks `contentCompleteness: 'summary_only'` when only summary text is available.
+- **Permissions:** Adds only `host_permissions: ["https://cafef.vn/*"]`.
+- **Identity & Deduplication:** Uses the numeric article ID extracted from `-(\d{10,})\.chn` as `externalId`, falling back to normalized `canonicalUrl`. Duplicate articles appearing across multiple RSS categories map to a single record.
 
 ## Roadmap
 

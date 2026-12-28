@@ -1,5 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
+import { CafefSourceAdapter } from '@/collectors/adapters/cafef';
 import { MockSourceAdapter } from '@/collectors/adapters/mock';
 import { ConcurrencyManager } from '@/collectors/concurrency';
 import {
@@ -41,6 +42,7 @@ import { MOCK_DEFAULT_SCOPE_ID } from '@/shared/constants/app';
 export default defineBackground(() => {
   const registry = new SourceRegistry();
   registry.register(new MockSourceAdapter());
+  registry.register(new CafefSourceAdapter());
 
   const database = new FinancialCollectorDatabase(DATABASE_NAME);
   const hashService = new WebCryptoHashService();

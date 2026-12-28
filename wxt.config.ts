@@ -10,6 +10,7 @@ export default defineConfig({
     description: 'Local-first financial data collector extension foundation.',
     version: '0.1.0',
     permissions: ['sidePanel', 'alarms', 'downloads'],
+    host_permissions: ['https://cafef.vn/*'],
   },
   vite: () => ({
     resolve: {

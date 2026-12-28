@@ -156,6 +156,17 @@ export class CollectionOrchestrator {
       if (!state.enabled) {
         return false;
       }
+      if (this.deps.registry.has(state.sourceId)) {
+        const capabilities = this.deps.registry.getCapabilities(state.sourceId);
+        if (
+          capabilities.access &&
+          (capabilities.access.accessStatus === 'unsupported' ||
+            capabilities.access.accessStatus === 'permission_required' ||
+            !capabilities.access.backgroundCollection)
+        ) {
+          return false;
+        }
+      }
       if (state.cooldownUntil && Date.parse(state.cooldownUntil) > currentNow) {
         return false;
       }

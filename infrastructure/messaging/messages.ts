@@ -201,6 +201,33 @@ export const backfillOutboxRequestSchema = z
   })
   .strict();
 
+export const fireAntAuthSchemeMsgSchema = z.enum(['Bearer', 'Custom']);
+
+export const getFireAntAuthStatusRequestSchema = z
+  .object({
+    type: z.literal('fireant.auth.get_status'),
+  })
+  .strict();
+
+export const connectFireAntAuthRequestSchema = z
+  .object({
+    type: z.literal('fireant.auth.connect'),
+    payload: z
+      .object({
+        token: z.string().min(1),
+        scheme: fireAntAuthSchemeMsgSchema.optional(),
+        expiresAt: isoUtcTimestampSchema.nullable().optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const disconnectFireAntAuthRequestSchema = z
+  .object({
+    type: z.literal('fireant.auth.disconnect'),
+  })
+  .strict();
+
 export const runtimeMessageSchema = z.discriminatedUnion('type', [
   getSystemStatusRequestSchema,
   listSourcesRequestSchema,
@@ -222,6 +249,9 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   exportNowRequestSchema,
   retryFailedDeliveriesRequestSchema,
   backfillOutboxRequestSchema,
+  getFireAntAuthStatusRequestSchema,
+  connectFireAntAuthRequestSchema,
+  disconnectFireAntAuthRequestSchema,
 ]);
 
 export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
@@ -494,6 +524,27 @@ export const backfillOutboxDataSchema = z
   .strict();
 
 export type BackfillOutboxData = z.infer<typeof backfillOutboxDataSchema>;
+
+export const fireAntAuthStatusDataSchema = z
+  .object({
+    status: z.enum([
+      'disconnected',
+      'connected',
+      'authentication_required',
+      'permission_required',
+      'expired',
+    ]),
+    connected: z.boolean(),
+    scheme: fireAntAuthSchemeMsgSchema.nullable(),
+    expiresAt: isoUtcTimestampSchema.nullable(),
+    supportsRefresh: z.literal(false),
+    availableCapabilities: z.array(z.string().min(1)),
+    lastVerifiedAt: isoUtcTimestampSchema.nullable(),
+    lastError: structuredErrorSchema.nullable(),
+  })
+  .strict();
+
+export type FireAntAuthStatusData = z.infer<typeof fireAntAuthStatusDataSchema>;
 
 export const createSuccessResponseSchema = <T extends z.ZodType>(
   dataSchema: T,

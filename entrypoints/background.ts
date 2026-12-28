@@ -1,7 +1,12 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { browser } from 'wxt/browser';
 import { CafefSourceAdapter } from '@/collectors/adapters/cafef';
+import {
+  FireAntAuthProvider,
+  FireantSourceAdapter,
+} from '@/collectors/adapters/fireant';
 import { MockSourceAdapter } from '@/collectors/adapters/mock';
+import { Money24hSourceAdapter } from '@/collectors/adapters/money24h';
 import { ConcurrencyManager } from '@/collectors/concurrency';
 import {
   CollectionLifecycleManager,
@@ -14,6 +19,7 @@ import { CollectionScheduler } from '@/collectors/scheduler';
 import { SourceWorker } from '@/collectors/workers';
 import { DeliveryDispatcher } from '@/delivery/dispatcher';
 import { FileExportSink } from '@/delivery/sinks';
+import { ChromeSessionCredentialStore } from '@/infrastructure/auth';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
 import { ChromeFileDownloader } from '@/infrastructure/delivery';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
@@ -43,6 +49,8 @@ export default defineBackground(() => {
   const registry = new SourceRegistry();
   registry.register(new MockSourceAdapter());
   registry.register(new CafefSourceAdapter());
+  registry.register(new FireantSourceAdapter());
+  registry.register(new Money24hSourceAdapter());
 
   const database = new FinancialCollectorDatabase(DATABASE_NAME);
   const hashService = new WebCryptoHashService();
@@ -61,6 +69,9 @@ export default defineBackground(() => {
   });
 
   const downloader = new ChromeFileDownloader();
+  const fireAntAuth = new FireAntAuthProvider({
+    credentialStore: new ChromeSessionCredentialStore(),
+  });
   const fileSink = new FileExportSink({ downloader, format: 'json' });
   const dispatcher = new DeliveryDispatcher({
     outboxRepository,
@@ -125,6 +136,7 @@ export default defineBackground(() => {
       dispatcher,
       outboxRepository,
     },
+    fireAntAuth,
   });
 
   browser.runtime.onInstalled.addListener(() => {

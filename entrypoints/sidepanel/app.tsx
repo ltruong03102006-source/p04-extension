@@ -9,6 +9,8 @@ import {
 } from '@/features/dashboard/status-store';
 import {
   backfillOutboxEvents,
+  connectFireAntAuth,
+  disconnectFireAntAuth,
   exportNow,
   listPersistedRecords,
   listRecordVersions,
@@ -66,6 +68,10 @@ export const App = () => {
   >('incremental');
   const [exportSourceFilter, setExportSourceFilter] = useState('');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [fireAntToken, setFireAntToken] = useState('');
+  const [fireAntScheme, setFireAntScheme] = useState<'Bearer' | 'Custom'>(
+    'Bearer',
+  );
   const [mockResult, setMockResult] = useState<MockCollectionData | null>(null);
   const [persistedRecords, setPersistedRecords] = useState<
     readonly FinancialRecord[]
@@ -183,6 +189,37 @@ export const App = () => {
     setExportMessage(
       `Backfill scanned ${response.data.scanned}, created ${response.data.created}, skipped ${response.data.skipped}.`,
     );
+    await refreshExtensionState();
+  };
+
+  const handleFireAntConnect = async (): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    const response = await connectFireAntAuth({
+      token: fireAntToken,
+      scheme: fireAntScheme,
+    });
+    setIsCollecting(false);
+    setFireAntToken('');
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
+    if (response.data.lastError) {
+      setCollectionError(response.data.lastError);
+    }
+    await refreshExtensionState();
+  };
+
+  const handleFireAntDisconnect = async (): Promise<void> => {
+    setIsCollecting(true);
+    setCollectionError(null);
+    const response = await disconnectFireAntAuth();
+    setIsCollecting(false);
+    if (!response.ok) {
+      setCollectionError(response.error);
+      return;
+    }
     await refreshExtensionState();
   };
 
@@ -608,6 +645,97 @@ export const App = () => {
               {storageError.code} ({storageError.category})
             </strong>
             <p>{storageError.message}</p>
+          </div>
+        )}
+      </section>
+
+      <section className="section" aria-labelledby="fireant-auth-heading">
+        <h2 id="fireant-auth-heading" className="section-title">
+          FireAnt Authentication
+        </h2>
+        <dl className="overview-grid">
+          <div className="overview-item">
+            <dt>Auth Status</dt>
+            <dd className="mono-text">
+              {snapshot.fireAntAuth?.status ?? 'disconnected'}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Capabilities</dt>
+            <dd className="mono-text">
+              {(snapshot.fireAntAuth?.availableCapabilities ?? ['news']).join(
+                ', ',
+              )}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Scheme</dt>
+            <dd className="mono-text">
+              {snapshot.fireAntAuth?.scheme ?? 'None'}
+            </dd>
+          </div>
+          <div className="overview-item">
+            <dt>Expires At</dt>
+            <dd className="mono-text">
+              {snapshot.fireAntAuth?.expiresAt ?? 'Unknown'}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="scenario-controls">
+          <select
+            aria-label="FireAnt auth scheme"
+            className="scenario-select"
+            value={fireAntScheme}
+            onChange={(event) => {
+              setFireAntScheme(
+                event.target.value === 'Custom' ? 'Custom' : 'Bearer',
+              );
+            }}
+          >
+            <option value="Bearer">Bearer</option>
+            <option value="Custom">Custom Header</option>
+          </select>
+          <input
+            type="password"
+            aria-label="FireAnt access token"
+            className="scenario-select"
+            placeholder="Authorized API token"
+            value={fireAntToken}
+            autoComplete="off"
+            onChange={(event) => {
+              setFireAntToken(event.target.value);
+            }}
+          />
+        </div>
+
+        <div className="scenario-controls">
+          <button
+            type="button"
+            className="primary-button"
+            disabled={isCollecting || fireAntToken.trim().length === 0}
+            onClick={() => {
+              void handleFireAntConnect();
+            }}
+          >
+            Verify &amp; Connect
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={isCollecting}
+            onClick={() => {
+              void handleFireAntDisconnect();
+            }}
+          >
+            Disconnect
+          </button>
+        </div>
+
+        {snapshot.fireAntAuth?.lastError && (
+          <div className="error-box" role="alert">
+            <strong>{snapshot.fireAntAuth.lastError.code}</strong>
+            <p>{snapshot.fireAntAuth.lastError.message}</p>
           </div>
         )}
       </section>

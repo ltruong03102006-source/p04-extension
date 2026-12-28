@@ -5,6 +5,7 @@ import type {
   CollectionEngineStatusData,
   CollectionRunItem,
   DeliveryOverviewData,
+  FireAntAuthStatusData,
   StorageStatisticsData,
   StorageStatusData,
   SystemStatusData,
@@ -12,6 +13,7 @@ import type {
 import {
   getCollectionStatus,
   getDeliveryOverview,
+  getFireAntAuthStatus,
   getStorageStatistics,
   getStorageStatus,
   getSystemStatus,
@@ -28,6 +30,7 @@ export interface ExtensionSnapshot {
   readonly engineStatus: CollectionEngineStatusData | null;
   readonly recentRuns: readonly CollectionRunItem[];
   readonly deliveryOverview: DeliveryOverviewData | null;
+  readonly fireAntAuth: FireAntAuthStatusData | null;
   readonly error: StructuredError | null;
 }
 
@@ -40,6 +43,7 @@ const initialSnapshot: ExtensionSnapshot = {
   engineStatus: null,
   recentRuns: [],
   deliveryOverview: null,
+  fireAntAuth: null,
   error: null,
 };
 
@@ -63,8 +67,17 @@ export const refreshExtensionState = async (): Promise<void> => {
     error: null,
   });
 
-  const [statusResponse, sourcesResponse, storageStatusResponse] =
-    await Promise.all([getSystemStatus(), listSources(), getStorageStatus()]);
+  const [
+    statusResponse,
+    sourcesResponse,
+    storageStatusResponse,
+    fireAntAuthResponse,
+  ] = await Promise.all([
+    getSystemStatus(),
+    listSources(),
+    getStorageStatus(),
+    getFireAntAuthStatus(),
+  ]);
 
   const storageReady =
     storageStatusResponse.ok && storageStatusResponse.data.ready;
@@ -119,6 +132,9 @@ export const refreshExtensionState = async (): Promise<void> => {
     deliveryResponse !== null && deliveryResponse.ok
       ? deliveryResponse.data
       : null;
+  const fireAntAuth = fireAntAuthResponse.ok
+    ? fireAntAuthResponse.data
+    : null;
 
   emit({
     phase: 'ready',
@@ -129,6 +145,7 @@ export const refreshExtensionState = async (): Promise<void> => {
     engineStatus,
     recentRuns,
     deliveryOverview,
+    fireAntAuth,
     error: storageStatusResponse.ok
       ? statsResponse !== null && !statsResponse.ok
         ? statsResponse.error

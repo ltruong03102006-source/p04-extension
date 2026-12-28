@@ -1,5 +1,6 @@
 import { financialRecordSchema } from '@/core/contracts';
 import { createStructuredError, createValidationError } from '@/core/errors';
+import type { FireAntAuthProvider } from '@/collectors/adapters/fireant';
 import { buildMockScenarioRecords } from '@/collectors/adapters/mock';
 import type { CollectionLifecycleManager } from '@/collectors/orchestrator';
 import { SourceRegistry, SourceRegistryError } from '@/collectors/registry';
@@ -34,6 +35,7 @@ import {
   type CollectionRunsData,
   type DeliveryOverviewData,
   type ExportOperationData,
+  type FireAntAuthStatusData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -60,6 +62,7 @@ export type AnyMessageResponse = MessageResponse<
   | DeliveryOverviewData
   | ExportOperationData
   | BackfillOutboxData
+  | FireAntAuthStatusData
 >;
 
 export interface DeliveryHandlerDependencies {
@@ -82,6 +85,7 @@ export interface MessageRouterDependencies {
   readonly persistence?: PersistenceHandlerDependencies;
   readonly lifecycle?: CollectionLifecycleManager;
   readonly delivery?: DeliveryHandlerDependencies;
+  readonly fireAntAuth?: FireAntAuthProvider;
   readonly now?: () => string;
 }
 
@@ -493,6 +497,80 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
           const delivery = await requireDelivery();
           const result = await delivery.outboxRepository.backfillFromVersions();
           const data: BackfillOutboxData = result;
+          return createSuccessResponse(data);
+        }
+
+        case 'fireant.auth.get_status': {
+          if (!deps.fireAntAuth) {
+            return createErrorResponse(
+              createStructuredError({
+                code: 'FIREANT_AUTH_NOT_CONFIGURED',
+                category: 'INTERNAL_ERROR',
+                message: 'FireAnt authentication provider is not configured.',
+                sourceId: 'fireant',
+                retryable: false,
+              }),
+            );
+          }
+          const snapshot = await deps.fireAntAuth.getStatusSnapshot();
+          const data: FireAntAuthStatusData = {
+            ...snapshot,
+            availableCapabilities: [...snapshot.availableCapabilities],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'fireant.auth.connect': {
+          if (!deps.fireAntAuth) {
+            return createErrorResponse(
+              createStructuredError({
+                code: 'FIREANT_AUTH_NOT_CONFIGURED',
+                category: 'INTERNAL_ERROR',
+                message: 'FireAnt authentication provider is not configured.',
+                sourceId: 'fireant',
+                retryable: false,
+              }),
+            );
+          }
+          const snapshot = await deps.fireAntAuth.configure({
+            token: message.payload.token,
+            ...(message.payload.scheme !== undefined
+              ? { scheme: message.payload.scheme }
+              : {}),
+            ...(message.payload.expiresAt !== undefined
+              ? { expiresAt: message.payload.expiresAt }
+              : {}),
+          });
+          if (snapshot.connected && deps.lifecycle) {
+            const status = await deps.lifecycle.getStatus();
+            if (status.desiredState === 'running') {
+              void deps.lifecycle.runNow('fireant');
+            }
+          }
+          const data: FireAntAuthStatusData = {
+            ...snapshot,
+            availableCapabilities: [...snapshot.availableCapabilities],
+          };
+          return createSuccessResponse(data);
+        }
+
+        case 'fireant.auth.disconnect': {
+          if (!deps.fireAntAuth) {
+            return createErrorResponse(
+              createStructuredError({
+                code: 'FIREANT_AUTH_NOT_CONFIGURED',
+                category: 'INTERNAL_ERROR',
+                message: 'FireAnt authentication provider is not configured.',
+                sourceId: 'fireant',
+                retryable: false,
+              }),
+            );
+          }
+          const snapshot = await deps.fireAntAuth.disconnect();
+          const data: FireAntAuthStatusData = {
+            ...snapshot,
+            availableCapabilities: [...snapshot.availableCapabilities],
+          };
           return createSuccessResponse(data);
         }
 

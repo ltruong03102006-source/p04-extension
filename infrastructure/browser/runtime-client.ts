@@ -11,6 +11,7 @@ import {
   deliveryOverviewDataSchema,
   errorResponseSchema,
   exportOperationDataSchema,
+  fireAntAuthStatusDataSchema,
   getRecordDataSchema,
   listRecordVersionsDataSchema,
   listRecordsDataSchema,
@@ -24,6 +25,7 @@ import {
   type CollectionRunsData,
   type DeliveryOverviewData,
   type ExportOperationData,
+  type FireAntAuthStatusData,
   type GetRecordData,
   type ListRecordVersionsData,
   type ListRecordsData,
@@ -234,6 +236,41 @@ export const backfillOutboxEvents = (): Promise<
   sendTypedMessage(
     { type: 'delivery.backfill_outbox' },
     backfillOutboxDataSchema,
+  );
+
+export const getFireAntAuthStatus = (): Promise<
+  MessageResponse<FireAntAuthStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'fireant.auth.get_status' },
+    fireAntAuthStatusDataSchema,
+  );
+
+export const connectFireAntAuth = (params: {
+  readonly token: string;
+  readonly scheme?: 'Bearer' | 'Custom';
+  readonly expiresAt?: string | null;
+}): Promise<MessageResponse<FireAntAuthStatusData>> =>
+  sendTypedMessage(
+    {
+      type: 'fireant.auth.connect',
+      payload: {
+        token: params.token,
+        ...(params.scheme !== undefined ? { scheme: params.scheme } : {}),
+        ...(params.expiresAt !== undefined
+          ? { expiresAt: params.expiresAt }
+          : {}),
+      },
+    },
+    fireAntAuthStatusDataSchema,
+  );
+
+export const disconnectFireAntAuth = (): Promise<
+  MessageResponse<FireAntAuthStatusData>
+> =>
+  sendTypedMessage(
+    { type: 'fireant.auth.disconnect' },
+    fireAntAuthStatusDataSchema,
   );
 
 export interface RunMockCollectionOptions {

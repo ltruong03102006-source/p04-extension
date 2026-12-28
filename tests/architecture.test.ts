@@ -185,5 +185,7 @@ describe('Architecture verification', () => {
     expect(configSource).not.toContain('history');
     expect(configSource).not.toContain('unlimitedStorage');
     expect(configSource).toContain('https://cafef.vn/*');
+    expect(configSource).toContain('https://fireant.vn/*');
+    expect(configSource).toContain('https://24hmoney.vn/*');
   });
 });

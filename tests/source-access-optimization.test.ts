@@ -157,6 +157,8 @@ describe('Phase 7.1 source access optimization', () => {
 
     const first = await adapter.discover(ctx);
     expect(first).toHaveLength(1);
+    expect(adapter.getSitemapCacheState().etag).toBeNull();
+    adapter.commitSitemapCache();
     expect(adapter.getSitemapCacheState().etag).toBe('"etag-v1"');
 
     const second = await adapter.discover(ctx);
@@ -173,7 +175,7 @@ describe('Phase 7.1 source access optimization', () => {
     const fourth = await adapter.discover(ctx);
     expect(fourth).toHaveLength(2);
     expect(adapter.capabilities.access?.accessStatus).toBe('supported');
-    expect(adapter.capabilities.access?.unsupportedReasons['post']).toBeDefined();
+    expect(adapter.capabilities.access?.unsupportedReasons['comment']).toBeDefined();
   });
 
   it('merges and deduplicates 24HMoney discovery across categories before detail fetch', async () => {

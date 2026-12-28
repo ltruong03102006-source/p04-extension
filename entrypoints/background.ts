@@ -46,10 +46,15 @@ import {
 import { MOCK_DEFAULT_SCOPE_ID } from '@/shared/constants/app';
 
 export default defineBackground(() => {
+  const downloader = new ChromeFileDownloader();
+  const fireAntAuth = new FireAntAuthProvider({
+    credentialStore: new ChromeSessionCredentialStore(),
+  });
+
   const registry = new SourceRegistry();
   registry.register(new MockSourceAdapter());
   registry.register(new CafefSourceAdapter());
-  registry.register(new FireantSourceAdapter());
+  registry.register(new FireantSourceAdapter({ authProvider: fireAntAuth }));
   registry.register(new Money24hSourceAdapter());
 
   const database = new FinancialCollectorDatabase(DATABASE_NAME);
@@ -68,10 +73,6 @@ export default defineBackground(() => {
     hashService,
   });
 
-  const downloader = new ChromeFileDownloader();
-  const fireAntAuth = new FireAntAuthProvider({
-    credentialStore: new ChromeSessionCredentialStore(),
-  });
   const fileSink = new FileExportSink({ downloader, format: 'json' });
   const dispatcher = new DeliveryDispatcher({
     outboxRepository,

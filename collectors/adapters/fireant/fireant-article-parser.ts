@@ -23,8 +23,16 @@ const newsArticleSchema = z.object({
   author: z
     .union([
       z.string(),
-      z.object({ name: z.string().optional() }),
-      z.array(z.object({ name: z.string().optional() })),
+      z.object({
+        name: z.string().optional(),
+        url: z.string().optional(),
+      }),
+      z.array(
+        z.object({
+          name: z.string().optional(),
+          url: z.string().optional(),
+        }),
+      ),
     ])
     .optional(),
   image: z
@@ -36,6 +44,51 @@ const newsArticleSchema = z.object({
     .optional(),
 });
 
+const nextDataInitialPostSchema = z
+  .object({
+    props: z
+      .object({
+        pageProps: z
+          .object({
+            initialPost: z
+              .object({
+                postID: z.union([z.number(), z.string()]).optional(),
+                title: z.string().nullable().optional(),
+                description: z.string().nullable().optional(),
+                content: z.string().nullable().optional(),
+                originalContent: z.string().nullable().optional(),
+                date: z.string().nullable().optional(),
+                images: z.array(z.string()).nullable().optional(),
+                taggedSymbols: z
+                  .array(
+                    z.union([
+                      z.string(),
+                      z.object({ symbol: z.string() }).passthrough(),
+                    ]),
+                  )
+                  .nullable()
+                  .optional(),
+                user: z
+                  .object({
+                    userID: z.union([z.number(), z.string()]).optional(),
+                    name: z.string().nullable().optional(),
+                  })
+                  .passthrough()
+                  .nullable()
+                  .optional(),
+              })
+              .passthrough()
+              .nullable()
+              .optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
 export interface FireantParsedArticle {
   readonly externalId: string | null;
   readonly canonicalUrl: string;
@@ -43,10 +96,12 @@ export interface FireantParsedArticle {
   readonly summary: string | null;
   readonly content: string | null;
   readonly contentCompleteness: 'full' | 'summary_only';
+  readonly authorId: string | null;
   readonly authorName: string | null;
   readonly publishedAt: string | null;
   readonly sourceUpdatedAt: string | null;
   readonly imageUrls: readonly string[];
+  readonly taggedSymbols: readonly string[];
 }
 
 const extractMeta = (html: string, key: string): string | null => {
@@ -79,19 +134,48 @@ const extractAuthor = (
   return author.name?.trim() || null;
 };
 
-const extractImage = (
+const extractImages = (
   image: z.infer<typeof newsArticleSchema>['image'],
-): string | null => {
+): readonly string[] => {
   if (!image) {
-    return null;
+    return [];
   }
   if (typeof image === 'string') {
-    return image.trim() || null;
+    return image.trim() ? [image.trim()] : [];
   }
   if (Array.isArray(image)) {
-    return image[0]?.trim() || null;
+    return image.map((item) => item.trim()).filter((item) => item.length > 0);
   }
-  return image.url?.trim() || null;
+  return image.url?.trim() ? [image.url.trim()] : [];
+};
+
+const extractNextInitialPost = (html: string) => {
+  const match =
+    /<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(
+      html,
+    );
+  const raw = match?.[1]?.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const json: unknown = JSON.parse(raw);
+    const parsed = nextDataInitialPostSchema.safeParse(json);
+    if (!parsed.success) {
+      return null;
+    }
+    return parsed.data.props?.pageProps?.initialPost ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const extractArticleTagText = (html: string): string => {
+  const match = /<article\b[^>]*>([\s\S]*?)<\/article>/i.exec(html);
+  if (!match?.[1]) {
+    return '';
+  }
+  return stripHtmlToText(match[1]);
 };
 
 export const parseFireantArticleHtml = (
@@ -103,7 +187,7 @@ export const parseFireantArticleHtml = (
     readonly publishedAt?: string | null;
   },
 ): FireantParsedArticle => {
-  if (html.trim().length === 0 || !/<html[\s>]|ld\+json/i.test(html)) {
+  if (html.trim().length === 0 || !/<html[\s>]|ld\+json|__NEXT_DATA__/i.test(html)) {
     throw createStructuredError({
       code: 'FIREANT_INVALID_ARTICLE_HTML',
       category: 'INVALID_PAYLOAD',
@@ -112,6 +196,8 @@ export const parseFireantArticleHtml = (
       retryable: false,
     });
   }
+
+  const initialPost = extractNextInitialPost(html);
 
   let articleLd: z.infer<typeof newsArticleSchema> | null = null;
   const ldRegex =
@@ -143,6 +229,7 @@ export const parseFireantArticleHtml = (
   });
 
   const title =
+    initialPost?.title?.trim() ??
     articleLd?.headline?.trim() ??
     extractMeta(html, 'og:title') ??
     fallback.title?.trim() ??
@@ -159,39 +246,82 @@ export const parseFireantArticleHtml = (
   }
 
   const summary =
+    initialPost?.description?.trim() ??
     articleLd?.description?.trim() ??
     extractMeta(html, 'og:description') ??
     null;
 
-  const rawBody = articleLd?.articleBody
+  const ssrContentHtml = initialPost?.content ?? initialPost?.originalContent ?? null;
+  const ssrContentText = ssrContentHtml ? stripHtmlToText(ssrContentHtml) : '';
+  const ldContentText = articleLd?.articleBody
     ? stripHtmlToText(articleLd.articleBody)
     : '';
-  const hasFull = rawBody.length > 0;
-  const content = hasFull ? rawBody : summary;
+  const articleTagText =
+    ssrContentText.length === 0 && ldContentText.length === 0
+      ? extractArticleTagText(html)
+      : '';
+
+  const bestFullText =
+    ssrContentText.length > 0
+      ? ssrContentText
+      : ldContentText.length > 0
+        ? ldContentText
+        : articleTagText;
+  const hasFull = bestFullText.length > 0;
+  const content = hasFull ? bestFullText : summary;
   const contentCompleteness = hasFull ? 'full' : 'summary_only';
 
-  const imageUrls: string[] = [];
-  const candidateImage =
-    extractImage(articleLd?.image) ?? extractMeta(html, 'og:image');
-  if (candidateImage) {
+  const imageSet = new Set<string>();
+  const addImage = (rawUrl: string | null | undefined): void => {
+    if (!rawUrl) {
+      return;
+    }
     try {
-      imageUrls.push(
-        normalizeCanonicalUrl(candidateImage, { baseUrl: FIREANT_BASE_URL }),
-      );
+      imageSet.add(normalizeCanonicalUrl(rawUrl, { baseUrl: FIREANT_BASE_URL }));
     } catch {
-      void candidateImage;
+      void rawUrl;
+    }
+  };
+  for (const img of initialPost?.images ?? []) {
+    addImage(img);
+  }
+  for (const img of extractImages(articleLd?.image)) {
+    addImage(img);
+  }
+  addImage(extractMeta(html, 'og:image'));
+
+  const symbolSet = new Set<string>();
+  for (const entry of initialPost?.taggedSymbols ?? []) {
+    const sym = (typeof entry === 'string' ? entry : entry.symbol).trim().toUpperCase();
+    if (sym.length > 0) {
+      symbolSet.add(sym);
     }
   }
 
+  const postIdFromSsr =
+    initialPost?.postID !== undefined ? String(initialPost.postID).trim() : '';
+
   return {
-    externalId: fallback.externalId ?? extractFireantArticleId(canonicalUrl),
+    externalId:
+      fallback.externalId ??
+      (postIdFromSsr.length > 0
+        ? postIdFromSsr
+        : extractFireantArticleId(canonicalUrl)),
     canonicalUrl,
     title,
     summary,
     content,
     contentCompleteness,
-    authorName: extractAuthor(articleLd?.author) ?? extractMeta(html, 'author'),
+    authorId:
+      initialPost?.user?.userID !== undefined
+        ? String(initialPost.user.userID)
+        : null,
+    authorName:
+      initialPost?.user?.name?.trim() ??
+      extractAuthor(articleLd?.author) ??
+      extractMeta(html, 'author'),
     publishedAt:
+      toUtcIso(initialPost?.date ?? null) ??
       toUtcIso(articleLd?.datePublished ?? null) ??
       toUtcIso(extractMeta(html, 'article:published_time')) ??
       fallback.publishedAt ??
@@ -200,6 +330,7 @@ export const parseFireantArticleHtml = (
       toUtcIso(articleLd?.dateModified ?? null) ??
       toUtcIso(extractMeta(html, 'article:modified_time')) ??
       null,
-    imageUrls,
+    imageUrls: Array.from(imageSet),
+    taggedSymbols: Array.from(symbolSet),
   };
 };

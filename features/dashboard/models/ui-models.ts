@@ -54,6 +54,93 @@ export const getSourcePresentation = (sourceId: string): SourcePresentation =>
 
 export const isRealSource = (sourceId: string): boolean => sourceId !== 'mock';
 
+export type CommentSubtype = 'stock_comment' | 'article_comment' | 'reply';
+
+export const getCommentSubtype = (
+  record: FinancialRecord,
+): CommentSubtype | null => {
+  if (record.type !== 'comment') {
+    return null;
+  }
+  const kind = record.metadata['commentKind'];
+  if (kind === 'reply' || kind === 'article_comment' || kind === 'stock_comment') {
+    return kind;
+  }
+  const feeds = record.metadata['feeds'];
+  if (Array.isArray(feeds) && feeds.includes('stock_comments')) {
+    return 'stock_comment';
+  }
+  if (Array.isArray(feeds) && feeds.includes('article_comments')) {
+    return record.metadata['parentCommentExternalId'] ? 'reply' : 'article_comment';
+  }
+  return 'stock_comment';
+};
+
+export const getRecordTypeDisplayLabel = (record: FinancialRecord): string => {
+  const subtype = getCommentSubtype(record);
+  if (subtype === 'reply') {
+    return 'Phản hồi';
+  }
+  if (subtype === 'article_comment') {
+    return 'Bình luận bài viết';
+  }
+  if (subtype === 'stock_comment') {
+    return 'Bình luận cổ phiếu';
+  }
+  return getContentTypeLabel(record.type);
+};
+
+export const getRelatedArticleComments = (
+  article: FinancialRecord,
+  allRecords: readonly FinancialRecord[],
+): readonly FinancialRecord[] => {
+  if (article.type !== 'news' || !article.externalId) {
+    return [];
+  }
+  const targetArticleId = article.externalId;
+  return allRecords
+    .filter((record) => {
+      if (record.sourceId !== article.sourceId || record.type !== 'comment') {
+        return false;
+      }
+      return record.metadata['articleExternalId'] === targetArticleId;
+    })
+    .sort((left, right) => {
+      const leftMs = Date.parse(left.publishedAt ?? left.firstCollectedAt);
+      const rightMs = Date.parse(right.publishedAt ?? right.firstCollectedAt);
+      return leftMs - rightMs;
+    });
+};
+
+export const computeRecordBreakdown = (
+  records: readonly FinancialRecord[],
+): {
+  readonly articles: number;
+  readonly stockComments: number;
+  readonly articleComments: number;
+  readonly replies: number;
+} => {
+  let articles = 0;
+  let stockComments = 0;
+  let articleComments = 0;
+  let replies = 0;
+  for (const record of records) {
+    if (record.type === 'comment') {
+      const subtype = getCommentSubtype(record);
+      if (subtype === 'reply') {
+        replies += 1;
+      } else if (subtype === 'article_comment') {
+        articleComments += 1;
+      } else {
+        stockComments += 1;
+      }
+    } else {
+      articles += 1;
+    }
+  }
+  return { articles, stockComments, articleComments, replies };
+};
+
 export const getContentTypeLabel = (type: string): string => {
   const labels: Record<string, string> = {
     news: 'Tin tức',

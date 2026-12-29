@@ -14,6 +14,13 @@ export {
   type ParsedMoney24hBody,
 } from './money24h-api-parser';
 export {
+  MONEY24H_ARTICLE_COMMENTS_API_URL,
+  parseMoney24hArticleCommentsResponse,
+  type Money24hCommentKind,
+  type ParseMoney24hArticleCommentsResult,
+  type ParsedMoney24hArticleComment,
+} from './money24h-article-comments-parser';
+export {
   parseMoney24hArticleHtml,
   type Money24hParsedArticle,
 } from './money24h-article-parser';

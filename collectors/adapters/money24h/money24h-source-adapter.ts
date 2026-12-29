@@ -29,6 +29,10 @@ import {
   type Money24hFeedName,
   type ParsedMoney24hApiArticle,
 } from './money24h-api-parser';
+import {
+  MONEY24H_ARTICLE_COMMENTS_API_URL,
+  parseMoney24hArticleCommentsResponse,
+} from './money24h-article-comments-parser';
 import { parseMoney24hArticleHtml } from './money24h-article-parser';
 import {
   MONEY24H_COMMENTS_API_URL,
@@ -68,6 +72,12 @@ export const money24hRawPayloadSchema = z
     rawProfileCode: z.string().min(1).nullable(),
     newId: z.string().min(1).nullable(),
     fkProfile: z.string().min(1).nullable(),
+    commentKind: z
+      .enum(['stock_comment', 'article_comment', 'reply'])
+      .nullable(),
+    articleExternalId: z.string().min(1).nullable(),
+    parentCommentExternalId: z.string().min(1).nullable(),
+    replyDepth: z.number().int().nonnegative().nullable(),
   })
   .strict();
 
@@ -77,6 +87,8 @@ export interface Money24hSourceAdapterOptions {
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => string;
   readonly defaultCommentsLimit?: number;
+  readonly defaultArticleCommentsLimit?: number;
+  readonly maxArticlesForComments?: number;
 }
 
 const fetchResponse = async (
@@ -143,6 +155,8 @@ export class Money24hSourceAdapter
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => string;
   private readonly defaultCommentsLimit: number;
+  private readonly defaultArticleCommentsLimit: number;
+  private readonly maxArticlesForComments: number;
   private readonly cachedComments = new Map<string, RawSourceRecord>();
   private readonly cachedFeedArticles = new Map<
     string,
@@ -153,6 +167,9 @@ export class Money24hSourceAdapter
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? (() => new Date().toISOString());
     this.defaultCommentsLimit = options.defaultCommentsLimit ?? 5;
+    this.defaultArticleCommentsLimit =
+      options.defaultArticleCommentsLimit ?? 10;
+    this.maxArticlesForComments = options.maxArticlesForComments ?? 5;
   }
 
   private toApiRawRecord(
@@ -186,6 +203,10 @@ export class Money24hSourceAdapter
       rawProfileCode: null,
       newId: null,
       fkProfile: null,
+      commentKind: null,
+      articleExternalId: null,
+      parentCommentExternalId: null,
+      replyDepth: null,
     });
     return {
       sourceId: this.id,
@@ -344,6 +365,10 @@ export class Money24hSourceAdapter
         rawProfileCode: comment.rawProfileCode,
         newId: comment.newId,
         fkProfile: comment.fkProfile,
+        commentKind: 'stock_comment',
+        articleExternalId: null,
+        parentCommentExternalId: null,
+        replyDepth: 0,
       });
 
       return {
@@ -368,6 +393,89 @@ export class Money24hSourceAdapter
     return {
       rawRecords,
       invalidCount: parsed.invalidCount,
+    };
+  }
+
+  async collectArticleComments(options: {
+    readonly articleId: string;
+    readonly limit?: number;
+    readonly scopeId?: string;
+    readonly signal: AbortSignal;
+  }): Promise<{
+    readonly rawRecords: readonly RawSourceRecord[];
+    readonly invalidCount: number;
+    readonly replyCount: number;
+  }> {
+    const articleId = options.articleId.trim();
+    const limit = Math.min(
+      50,
+      Math.max(1, options.limit ?? this.defaultArticleCommentsLimit),
+    );
+    const url = `${MONEY24H_ARTICLE_COMMENTS_API_URL}?c_news_id=${encodeURIComponent(articleId)}&c_page=1&c_num_row_per_page=${limit}`;
+    const response = await fetchResponse(this.fetchImpl, url, options.signal);
+    const json: unknown = await response.json();
+    const parsed = parseMoney24hArticleCommentsResponse(json, articleId);
+    const collectedAt = this.now();
+    const scopeId = options.scopeId ?? 'article-comments';
+
+    const rawRecords: RawSourceRecord[] = parsed.items.map((comment) => {
+      const payload: Money24hRawPayload = money24hRawPayloadSchema.parse({
+        contentType: 'comment',
+        externalId: comment.externalId,
+        canonicalUrl: null,
+        title:
+          comment.commentKind === 'reply'
+            ? `Phản hồi bình luận #${comment.parentCommentExternalId ?? ''}`.trim()
+            : `Bình luận bài viết #${comment.articleExternalId}`,
+        summary: null,
+        content: comment.content,
+        contentCompleteness: 'full',
+        authorId: comment.authorId,
+        authorName: comment.authorName,
+        publishedAt: comment.publishedAt,
+        sourceUpdatedAt: null,
+        category: null,
+        tags: [],
+        imageUrls: [],
+        likeCount: comment.likeCount,
+        commentCount: comment.embeddedReplyCount,
+        shareCount: null,
+        viewCount: null,
+        ticker: null,
+        taggedSymbols: [],
+        feeds: ['article_comments'],
+        rawProfileCode: null,
+        newId: comment.articleExternalId,
+        fkProfile: null,
+        commentKind: comment.commentKind,
+        articleExternalId: comment.articleExternalId,
+        parentCommentExternalId: comment.parentCommentExternalId,
+        replyDepth: comment.depth,
+      });
+
+      return {
+        sourceId: this.id,
+        scopeId,
+        collectedAt,
+        collectionMode: 'incremental',
+        reference: {
+          sourceId: this.id,
+          scopeId,
+          externalId: comment.externalId,
+          type: 'comment',
+          canonicalUrl: null,
+          publishedAt: comment.publishedAt,
+          sourceUpdatedAt: null,
+          revision: comment.publishedAt,
+        },
+        rawPayload: payload,
+      };
+    });
+
+    return {
+      rawRecords,
+      invalidCount: parsed.invalidCount,
+      replyCount: parsed.replyCount,
     };
   }
 
@@ -454,7 +562,44 @@ export class Money24hSourceAdapter
     const selectedNews =
       context.scopeId === 'stock-comments' ? [] : merged.slice(0, newsLimit);
 
-    const commentRefs: SourceItemReference[] = [];
+    const stockCommentRefs: SourceItemReference[] = [];
+    const articleCommentRefs: SourceItemReference[] = [];
+    const seenCommentIds = new Set<string>();
+    this.cachedComments.clear();
+
+    if (context.scopeId.startsWith('article-comments:')) {
+      const targetArticleId = context.scopeId
+        .slice('article-comments:'.length)
+        .trim();
+      if (targetArticleId.length > 0) {
+        try {
+          const articleComments = await this.collectArticleComments({
+            articleId: targetArticleId,
+            limit: context.limit ?? this.defaultArticleCommentsLimit,
+            scopeId: context.scopeId,
+            signal: context.signal,
+          });
+          for (const record of articleComments.rawRecords) {
+            const extId = record.reference.externalId;
+            if (extId && !seenCommentIds.has(extId)) {
+              seenCommentIds.add(extId);
+              this.cachedComments.set(extId, record);
+              articleCommentRefs.push(record.reference);
+            }
+          }
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+          lastError = error;
+        }
+      }
+      if (articleCommentRefs.length === 0 && lastError !== null) {
+        throw lastError;
+      }
+      return articleCommentRefs;
+    }
+
     try {
       const comments = await this.collectStockComments({
         limit:
@@ -464,12 +609,12 @@ export class Money24hSourceAdapter
         scopeId: context.scopeId,
         signal: context.signal,
       });
-      this.cachedComments.clear();
       for (const record of comments.rawRecords) {
         const extId = record.reference.externalId;
-        if (extId) {
+        if (extId && !seenCommentIds.has(extId)) {
+          seenCommentIds.add(extId);
           this.cachedComments.set(extId, record);
-          commentRefs.push(record.reference);
+          stockCommentRefs.push(record.reference);
         }
       }
     } catch (error) {
@@ -479,7 +624,92 @@ export class Money24hSourceAdapter
       lastError = error;
     }
 
-    const combined = [...commentRefs, ...selectedNews];
+    if (context.scopeId === 'stock-comments') {
+      if (stockCommentRefs.length === 0 && lastError !== null) {
+        throw lastError;
+      }
+      return stockCommentRefs;
+    }
+
+    if (selectedNews.length > 0) {
+      const articlesWithComments = selectedNews
+        .filter((ref) => {
+          if (!ref.externalId) {
+            return false;
+          }
+          const feedEntry = this.cachedFeedArticles.get(ref.externalId);
+          if (!feedEntry || feedEntry.article.commentCount === null) {
+            return true;
+          }
+          return feedEntry.article.commentCount > 0;
+        })
+        .slice(0, this.maxArticlesForComments);
+
+      for (const articleRef of articlesWithComments) {
+        if (context.signal.aborted || !articleRef.externalId) {
+          break;
+        }
+        try {
+          const articleComments = await this.collectArticleComments({
+            articleId: articleRef.externalId,
+            limit: this.defaultArticleCommentsLimit,
+            scopeId: `article-comments:${articleRef.externalId}`,
+            signal: context.signal,
+          });
+          for (const record of articleComments.rawRecords) {
+            const extId = record.reference.externalId;
+            if (extId && !seenCommentIds.has(extId)) {
+              seenCommentIds.add(extId);
+              this.cachedComments.set(extId, record);
+              articleCommentRefs.push(record.reference);
+            }
+          }
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+        }
+      }
+    }
+
+    const totalBudget =
+      context.limit !== null && context.limit >= 0
+        ? context.limit
+        : selectedNews.length +
+          articleCommentRefs.length +
+          stockCommentRefs.length;
+
+    const reservedStock = Math.min(
+      stockCommentRefs.length,
+      Math.max(1, Math.floor(totalBudget * 0.2)),
+    );
+    const reservedArticleComments = Math.min(
+      articleCommentRefs.length,
+      Math.max(0, Math.floor(totalBudget * 0.4)),
+    );
+    const newsBudget = Math.min(
+      selectedNews.length,
+      Math.max(0, totalBudget - reservedStock - reservedArticleComments),
+    );
+    const remainingAfterNews = Math.max(
+      0,
+      totalBudget - newsBudget - reservedStock - reservedArticleComments,
+    );
+    const articleCommentSlice = articleCommentRefs.slice(
+      0,
+      reservedArticleComments + remainingAfterNews,
+    );
+    const usedSoFar = newsBudget + articleCommentSlice.length;
+    const stockCommentSlice = stockCommentRefs.slice(
+      0,
+      Math.max(0, totalBudget - usedSoFar),
+    );
+
+    const combined = [
+      ...selectedNews.slice(0, newsBudget),
+      ...articleCommentSlice,
+      ...stockCommentSlice,
+    ];
     if (combined.length === 0 && lastError !== null) {
       throw lastError;
     }
@@ -591,6 +821,10 @@ export class Money24hSourceAdapter
       rawProfileCode: null,
       newId: null,
       fkProfile: null,
+      commentKind: null,
+      articleExternalId: null,
+      parentCommentExternalId: null,
+      replyDepth: null,
     });
 
     return {
@@ -614,6 +848,23 @@ export class Money24hSourceAdapter
     if (context.scopeId === 'stock-comments') {
       const comments = await this.collectStockComments({
         limit: context.limit ?? this.defaultCommentsLimit,
+        scopeId: context.scopeId,
+        signal: context.signal,
+      });
+      return {
+        rawRecords: comments.rawRecords,
+        nextCursor: null,
+        hasMore: false,
+      };
+    }
+
+    if (context.scopeId.startsWith('article-comments:')) {
+      const targetArticleId = context.scopeId
+        .slice('article-comments:'.length)
+        .trim();
+      const comments = await this.collectArticleComments({
+        articleId: targetArticleId,
+        limit: context.limit ?? this.defaultArticleCommentsLimit,
         scopeId: context.scopeId,
         signal: context.signal,
       });
@@ -658,6 +909,14 @@ export class Money24hSourceAdapter
     }
     const payload = parsed.data;
     const key = payload.externalId ?? payload.canonicalUrl ?? 'unknown';
+    const parentId =
+      payload.contentType === 'comment'
+        ? payload.parentCommentExternalId
+          ? `${this.id}:comment:${payload.parentCommentExternalId}`
+          : payload.articleExternalId
+            ? `${this.id}:news:${payload.articleExternalId}`
+            : null
+        : null;
 
     return financialRecordSchema.parse({
       schemaVersion: RECORD_SCHEMA_VERSION,
@@ -676,7 +935,7 @@ export class Money24hSourceAdapter
               profileUrl: null,
             }
           : null,
-      parentId: null,
+      parentId,
       publishedAt: payload.publishedAt,
       sourceUpdatedAt: payload.sourceUpdatedAt,
       firstCollectedAt: rawRecord.collectedAt,
@@ -700,6 +959,11 @@ export class Money24hSourceAdapter
         rawProfileCode: payload.rawProfileCode,
         newId: payload.newId,
         fkProfile: payload.fkProfile,
+        commentKind: payload.commentKind,
+        articleExternalId: payload.articleExternalId,
+        parentCommentExternalId: payload.parentCommentExternalId,
+        replyDepth: payload.replyDepth,
+        repliesPaginationVerified: payload.commentKind !== null ? false : null,
         isMock: false,
       },
     });

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { FinancialRecord } from '@/core/contracts';
+import type { ContentType, FinancialRecord } from '@/core/contracts';
 import type { StructuredError } from '@/core/errors';
 import {
   listPersistedRecords,
@@ -7,11 +7,14 @@ import {
 } from '@/infrastructure/browser/runtime-client';
 import type { RecordVersionItem } from '@/infrastructure/messaging';
 import {
+  computeRecordBreakdown,
   filterAndSortRecords,
   formatDateTime,
-  getContentTypeLabel,
+  getCommentSubtype,
   getRecordImageUrls,
   getRecordSummary,
+  getRecordTypeDisplayLabel,
+  getRelatedArticleComments,
   getSourcePresentation,
   type TimeRangeFilter,
 } from '../models/ui-models';
@@ -44,14 +47,29 @@ export const DataExplorerScreen = () => {
   const [selected, setSelected] = useState<FinancialRecord | null>(null);
   const [versions, setVersions] = useState<readonly RecordVersionItem[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
+  const [relatedComments, setRelatedComments] = useState<
+    readonly FinancialRecord[]
+  >([]);
 
-  const fetchPage = async (offset: number, append: boolean): Promise<void> => {
+  const fetchPage = async (
+    offset: number,
+    append: boolean,
+    nextSource: string = sourceFilter,
+    nextType: string = typeFilter,
+  ): Promise<void> => {
     setIsLoading(true);
     setError(null);
+    const contentTypeParam: ContentType | undefined =
+      nextType === 'news' || nextType === 'post' || nextType === 'comment'
+        ? nextType
+        : undefined;
     const response = await listPersistedRecords({
       offset,
       limit: PAGE_SIZE,
-      ...(sourceFilter !== 'all' ? { sourceId: sourceFilter } : {}),
+      ...(nextSource !== 'all' ? { sourceId: nextSource } : {}),
+      ...(contentTypeParam !== undefined
+        ? { contentType: contentTypeParam }
+        : {}),
     });
     setIsLoading(false);
     setHasLoaded(true);
@@ -69,17 +87,47 @@ export const DataExplorerScreen = () => {
   const handleOpenDetail = async (record: FinancialRecord): Promise<void> => {
     setSelected(record);
     setVersions([]);
+    setRelatedComments(getRelatedArticleComments(record, records));
     setLoadingVersions(true);
-    const response = await listRecordVersions(record.id);
+    const [versionsRes, commentsRes] = await Promise.all([
+      listRecordVersions(record.id),
+      record.type === 'news' && record.externalId
+        ? listPersistedRecords({
+            offset: 0,
+            limit: 100,
+            sourceId: record.sourceId,
+            contentType: 'comment',
+          })
+        : Promise.resolve(null),
+    ]);
     setLoadingVersions(false);
-    if (response.ok) {
-      setVersions(response.data.versions);
+    if (versionsRes.ok) {
+      setVersions(versionsRes.data.versions);
+    }
+    if (commentsRes && commentsRes.ok) {
+      setRelatedComments(
+        getRelatedArticleComments(record, commentsRes.data.items),
+      );
     }
   };
 
   if (selected) {
     const meta = getSourcePresentation(selected.sourceId);
     const images = getRecordImageUrls(selected);
+    const rootComments = relatedComments.filter(
+      (item) => getCommentSubtype(item) !== 'reply',
+    );
+    const replyMap = new Map<string, FinancialRecord[]>();
+    for (const item of relatedComments) {
+      if (getCommentSubtype(item) === 'reply') {
+        const parentExtId = item.metadata['parentCommentExternalId'];
+        if (typeof parentExtId === 'string' && parentExtId.length > 0) {
+          const existing = replyMap.get(parentExtId) ?? [];
+          existing.push(item);
+          replyMap.set(parentExtId, existing);
+        }
+      }
+    }
     return (
       <>
         <button
@@ -94,7 +142,7 @@ export const DataExplorerScreen = () => {
         <article className="surface-card">
           <div className="record-item-top">
             <span className="pill pill-info">{meta.label}</span>
-            <span>{getContentTypeLabel(selected.type)}</span>
+            <span>{getRecordTypeDisplayLabel(selected)}</span>
           </div>
           <h2 className="card-title">{selected.title ?? 'Không có tiêu đề'}</h2>
           <span className="row-sub">
@@ -128,6 +176,54 @@ export const DataExplorerScreen = () => {
             </a>
           )}
         </article>
+
+        {selected.type === 'news' && relatedComments.length > 0 && (
+          <section className="surface-card">
+            <h3 className="card-title">
+              Bình luận liên quan ({rootComments.length})
+            </h3>
+            <div className="row-list">
+              {rootComments.map((comment) => {
+                const replies = comment.externalId
+                  ? (replyMap.get(comment.externalId) ?? [])
+                  : [];
+                return (
+                  <div key={comment.id} className="list-row">
+                    <div className="row-text">
+                      <span className="row-title">
+                        {comment.author?.displayName ?? 'Ẩn danh'} ·{' '}
+                        {formatDateTime(
+                          comment.publishedAt ?? comment.firstCollectedAt,
+                        )}
+                      </span>
+                      <span className="row-sub">{comment.content ?? ''}</span>
+                      {replies.length > 0 && (
+                        <div className="row-list">
+                          {replies.map((reply) => (
+                            <div key={reply.id} className="list-row">
+                              <div className="row-text">
+                                <span className="row-title">
+                                  Phản hồi ·{' '}
+                                  {reply.author?.displayName ?? 'Ẩn danh'} ·{' '}
+                                  {formatDateTime(
+                                    reply.publishedAt ?? reply.firstCollectedAt,
+                                  )}
+                                </span>
+                                <span className="row-sub">
+                                  {reply.content ?? ''}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         <section className="surface-card">
           <details className="disclosure">
@@ -177,6 +273,7 @@ export const DataExplorerScreen = () => {
     timeRange,
     includeMock: false,
   });
+  const breakdown = computeRecordBreakdown(filtered);
 
   return (
     <>
@@ -200,7 +297,11 @@ export const DataExplorerScreen = () => {
             aria-label="Lọc theo nguồn"
             className="select"
             value={sourceFilter}
-            onChange={(event) => setSourceFilter(event.target.value)}
+            onChange={(event) => {
+              const nextSource = event.target.value;
+              setSourceFilter(nextSource);
+              void fetchPage(0, false, nextSource, typeFilter);
+            }}
           >
             <option value="all">Tất cả nguồn</option>
             <option value="cafef">CafeF</option>
@@ -212,7 +313,11 @@ export const DataExplorerScreen = () => {
             aria-label="Lọc theo loại"
             className="select"
             value={typeFilter}
-            onChange={(event) => setTypeFilter(event.target.value)}
+            onChange={(event) => {
+              const nextType = event.target.value;
+              setTypeFilter(nextType);
+              void fetchPage(0, false, sourceFilter, nextType);
+            }}
           >
             <option value="all">Mọi loại</option>
             <option value="news">Tin tức</option>
@@ -251,6 +356,13 @@ export const DataExplorerScreen = () => {
             {isLoading ? 'Đang tải...' : hasLoaded ? 'Tải lại' : 'Tải dữ liệu'}
           </button>
         </div>
+        {hasLoaded && (
+          <div className="row-sub">
+            Bài viết: {breakdown.articles} · BL cổ phiếu:{' '}
+            {breakdown.stockComments} · BL bài viết: {breakdown.articleComments}{' '}
+            · Phản hồi: {breakdown.replies}
+          </div>
+        )}
       </div>
 
       {error && <ErrorBanner code={error.code} message={error.message} />}
@@ -296,7 +408,7 @@ export const DataExplorerScreen = () => {
               >
                 <div className="record-item-top">
                   <span>
-                    {meta.label} &middot; {getContentTypeLabel(record.type)}
+                    {meta.label} &middot; {getRecordTypeDisplayLabel(record)}
                   </span>
                   <span>
                     {formatDateTime(

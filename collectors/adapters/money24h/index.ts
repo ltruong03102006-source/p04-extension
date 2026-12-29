@@ -3,6 +3,14 @@ export {
   type Money24hParsedArticle,
 } from './money24h-article-parser';
 export {
+  MONEY24H_COMMENTS_API_URL,
+  normalizeStockTicker,
+  parseMoney24hCommentsResponse,
+  unixSecondsToIsoUtc,
+  type ParseMoney24hCommentsResult,
+  type ParsedMoney24hComment,
+} from './money24h-comments-parser';
+export {
   MONEY24H_BASE_URL,
   MONEY24H_DEFAULT_FEEDS,
   MONEY24H_SOURCE_ID,

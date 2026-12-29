@@ -15,6 +15,7 @@ export default defineConfig({
       'https://fireant.vn/*',
       'https://restv2.fireant.vn/*',
       'https://24hmoney.vn/*',
+      'https://api.24hmoney.vn/*',
     ],
   },
   vite: () => ({

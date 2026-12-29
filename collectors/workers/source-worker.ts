@@ -322,6 +322,10 @@ export class SourceWorker {
           checkpointCommitted:
             metrics.checkpointCommitted || pipelineResult.checkpointCommitted,
         };
+        await this.deps.runRepository.save({
+          ...runRecord,
+          metrics,
+        });
         if (pipelineResult.invalidCount > 0) {
           throw (
             pipelineResult.errors[0] ??
@@ -586,10 +590,7 @@ export class SourceWorker {
 
       const endMs = this.now();
       const endIso = new Date(endMs).toISOString();
-      const catchUpIncomplete =
-        budgetExhausted ||
-        hasMore ||
-        totalRecordsProcessed >= this.deps.config.maxRecordsPerRun;
+      const catchUpIncomplete = budgetExhausted || hasMore;
 
       metrics = {
         ...metrics,
@@ -657,17 +658,25 @@ export class SourceWorker {
         : classifyError(rawError, input.sourceId);
       const isCancelled = structuredError.category === 'CANCELLED';
       const isRateLimited = structuredError.category === 'RATE_LIMITED';
+      const isPermissionDenied =
+        structuredError.category === 'PERMISSION_DENIED';
       const canRetry =
         !isCancelled &&
+        !isPermissionDenied &&
         isRetryableStructuredError(structuredError) &&
         attempt <= this.deps.config.maxRetries;
 
       let cooldownUntil: string | null = null;
       let nextRunAt: string | null = null;
-      let nextStatus: 'idle' | 'rate_limited' | 'error';
+      let nextStatus: 'idle' | 'rate_limited' | 'permission_required' | 'error';
 
       if (isCancelled) {
         nextStatus = 'idle';
+      } else if (isPermissionDenied) {
+        nextRunAt = new Date(
+          endMs + this.deps.config.maxBackoffMs,
+        ).toISOString();
+        nextStatus = 'permission_required';
       } else if (isRateLimited) {
         const retryAfterMs =
           extractRetryAfterMs(structuredError) ??

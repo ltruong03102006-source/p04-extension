@@ -2,7 +2,7 @@
 
 Chrome Extension (Manifest V3) built with **WXT**, **React**, **TypeScript**, and **Zod** to collect, normalize, store locally, and eventually distribute financial and social data from multiple sources.
 
-> **Phase 5 Status:** The repository now includes **Phase 1 (Contracts)**, **Phase 2 (Persistent Storage & Identity)**, **Phase 3 (Collector Engine)**, **Phase 4 (Processing Pipeline)**, and **Phase 5 (Persistent Outbox & File Delivery)**. Real website adapters and Backend API Sink are not implemented yet.
+> **Phase 7 Status:** The repository now includes **Phases 1–6** plus **Phase 7 (FireAnt & 24HMoney Integration)** with verified public access (`host_permissions: ["https://cafef.vn/*", "https://fireant.vn/*", "https://24hmoney.vn/*"]`). Social integrations and Backend API Sink are not implemented yet.
 
 ## Architecture Overview
 
@@ -271,6 +271,42 @@ Phase 5 adds only the `downloads` permission (`["sidePanel", "alarms", "download
   - `replay`: Re-exports durable `CollectionEvent`s without altering incremental delivery state.
 - **Download Lifecycle Safety:** Events are marked `delivered` only when Chrome reports `state === 'complete'` (either immediately or via `browser.downloads.onChanged`). Cancelled/interrupted downloads remain retryable/failed.
 - **Backend Readiness:** `file-export` delivery never marks an event delivered for future sinks (e.g., `backend-api`). No records or events are deleted after file export.
+
+## Phase 6: CafeF Source Integration
+
+- **Verified Public RSS 2.0 Feeds:**
+  - `thi-truong-chung-khoan`: `https://cafef.vn/thi-truong-chung-khoan.rss`
+  - `doanh-nghiep`: `https://cafef.vn/doanh-nghiep.rss`
+  - `tai-chinh-ngan-hang`: `https://cafef.vn/tai-chinh-ngan-hang.rss`
+  - `home`: `https://cafef.vn/home.rss`
+- **Article Detail Extraction:** Uses MV3 Service Worker-compatible parsing (no `DOMParser`), preferring JSON-LD `NewsArticle` (`mainEntityOfPage`, `headline`, `description`, `image`, `datePublished`, `dateModified`, `author`) + `BreadcrumbList` category + `.detail-content` body text. Marks `contentCompleteness: 'summary_only'` when only summary text is available.
+- **Permissions:** Adds only `host_permissions: ["https://cafef.vn/*"]`.
+- **Identity & Deduplication:** Uses the numeric article ID extracted from `-(\d{10,})\.chn` as `externalId`, falling back to normalized `canonicalUrl`. Duplicate articles appearing across multiple RSS categories map to a single record.
+
+## Phase 7: FireAnt & 24HMoney Integration
+
+### Verified Access Strategies
+
+- **FireAnt (`fireant`):**
+  - Uses public Google News Sitemap (`https://fireant.vn/sitemap-tin-tuc.xml`) + article HTML JSON-LD `NewsArticle` (HTTP `200`).
+  - Respects `robots.txt`; does **not** call `restv2.fireant.vn/posts` (`401 Unauthorized`) or `/api/` paths. Authenticated community posts/comments are out of scope.
+- **24HMoney (`24hmoney`):**
+  - Uses public category listing HTML (`https://24hmoney.vn/chung-khoan`, `/tin-moi`, `/tai-chinh`, `/kinh-doanh`) + article HTML JSON-LD `NewsArticle` & `BreadcrumbList` (HTTP `200`).
+  - Legacy RSS returns `403 Forbidden` and legacy API returns `404 Not Found`; neither is used.
+- **Permissions:** `host_permissions` contains only `["https://cafef.vn/*", "https://fireant.vn/*", "https://24hmoney.vn/*"]`.
+
+### Phase 7.1 Access Optimizations
+
+- **FireAnt:** Conditional `GET` on `sitemap-tin-tuc.xml` using `If-None-Match` (`ETag`) and `If-Modified-Since`, returning `[]` on HTTP `304 Not Modified`, plus FNV-1a sitemap fingerprint short-circuiting when XML content is unchanged.
+- **24HMoney:** Multi-category discovery merge (`scopeId: 'all'`) deduplicating by `externalId` and normalized `canonicalUrl` before `fetchDetail`. Never retries legacy RSS (`403`) or API (`404`).
+- **Capability Metadata:** `SourceCapabilities.access` declares `backgroundCollection`, `requiresAuth`, `accessStatus` (`supported` | `unsupported` | `permission_required` | `temporarily_unavailable`), and `unsupportedReasons`. `CollectionOrchestrator` skips sources that cannot run in the background without hardcoding source names.
+
+### Phase 7.3 FireAnt Authentication Provider
+
+- **Verified Auth Behavior:** `https://restv2.fireant.vn/posts?type=1&offset=0&limit=1` returns HTTP `401 Unauthorized` without a `WWW-Authenticate` header or documented refresh endpoint. Therefore `supportsRefresh` is `false` and the auth scheme is user-configurable (`Bearer` or `Custom`).
+- **Storage & Isolation:** Credentials are stored solely in `chrome.storage.session` (`TRUSTED_CONTEXTS` access level) via `ChromeSessionCredentialStore`. Tokens are never written to IndexedDB, logs, exports, or runtime message responses.
+- **Safety:** `FireAntAuthorizedClient` enforces `https://restv2.fireant.vn`, sets `redirect: 'manual'` to prevent header forwarding on redirects, and maps HTTP `401` → `authentication_required`, `403` → `permission_required`, and `429` → `RATE_LIMITED`.
+- **Permissions:** Added `storage` permission and `https://restv2.fireant.vn/*` host permission. Public FireAnt News, CafeF, and 24HMoney remain unaffected when FireAnt auth is disconnected or fails.
 
 ## Roadmap
 

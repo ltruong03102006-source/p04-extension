@@ -41,6 +41,7 @@ Source Adapter -> Collection Orchestrator -> Normalization & Validation
 - `collectors/contracts/` — Capability-based `SourceAdapter` interfaces and descriptors.
 - `collectors/registry/` — `SourceRegistry` for registration, resolution, duplicate detection, and capability lookup.
 - `collectors/adapters/mock/` — Deterministic `MockSourceAdapter` and fixture data.
+- `collectors/adapters/cafef/` — Verified RSS 2.0 + JSON-LD `CafefSourceAdapter` (`cafef.vn`).
 - `delivery/contracts/` — `DataSink`, `DeliveryBatch`, `DeliveryResult`, and `SinkDeliveryState`.
 - `delivery/formatter/` — Deterministic JSON/JSONL formatters for `CollectionEvent`s and record snapshots.
 - `delivery/sinks/` — `FileExportSink` implementing `DataSink` via `FileDownloadPort`.

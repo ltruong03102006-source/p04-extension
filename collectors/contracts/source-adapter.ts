@@ -13,6 +13,26 @@ import {
 } from '@/core/contracts';
 import { isoUtcTimestampSchema } from '@/core/validation';
 
+export const accessStatusSchema = z.enum([
+  'supported',
+  'unsupported',
+  'permission_required',
+  'temporarily_unavailable',
+]);
+
+export type AccessStatus = z.infer<typeof accessStatusSchema>;
+
+export const sourceAccessMetadataSchema = z
+  .object({
+    backgroundCollection: z.boolean(),
+    requiresAuth: z.boolean(),
+    accessStatus: accessStatusSchema,
+    unsupportedReasons: z.record(z.string(), z.string()),
+  })
+  .strict();
+
+export type SourceAccessMetadata = z.infer<typeof sourceAccessMetadataSchema>;
+
 export const sourceCapabilitiesSchema = z
   .object({
     strategies: z.array(collectionStrategySchema).min(1),
@@ -23,6 +43,7 @@ export const sourceCapabilitiesSchema = z
     supportsPagination: z.boolean(),
     supportsDiscovery: z.boolean(),
     supportsDetailFetch: z.boolean(),
+    access: sourceAccessMetadataSchema.optional(),
   })
   .strict();
 

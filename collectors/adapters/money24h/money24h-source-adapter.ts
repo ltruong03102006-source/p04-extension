@@ -17,6 +17,18 @@ import type {
   SourceCapabilities,
   SourceHealth,
 } from '../../contracts';
+import {
+  MONEY24H_ACADEMY_URL,
+  MONEY24H_ARTICLE_DETAIL_URL,
+  MONEY24H_ENTERPRISE_NEWS_URL,
+  MONEY24H_KOL_POSTS_URL,
+  MONEY24H_TOP_COMMENT_URL,
+  MONEY24H_TOP_HOT_URL,
+  parseMoney24hArticleDetailResponse,
+  parseMoney24hArticleFeedResponse,
+  type Money24hFeedName,
+  type ParsedMoney24hApiArticle,
+} from './money24h-api-parser';
 import { parseMoney24hArticleHtml } from './money24h-article-parser';
 import {
   MONEY24H_COMMENTS_API_URL,
@@ -47,7 +59,12 @@ export const money24hRawPayloadSchema = z
     tags: z.array(z.string().min(1)),
     imageUrls: z.array(safeHttpUrlSchema),
     likeCount: z.number().int().nonnegative().nullable(),
+    commentCount: z.number().int().nonnegative().nullable(),
+    shareCount: z.number().int().nonnegative().nullable(),
+    viewCount: z.number().int().nonnegative().nullable(),
     ticker: z.string().min(1).nullable(),
+    taggedSymbols: z.array(z.string().min(1)),
+    feeds: z.array(z.string().min(1)),
     rawProfileCode: z.string().min(1).nullable(),
     newId: z.string().min(1).nullable(),
     fkProfile: z.string().min(1).nullable(),
@@ -127,11 +144,150 @@ export class Money24hSourceAdapter
   private readonly now: () => string;
   private readonly defaultCommentsLimit: number;
   private readonly cachedComments = new Map<string, RawSourceRecord>();
+  private readonly cachedFeedArticles = new Map<
+    string,
+    { readonly article: ParsedMoney24hApiArticle; readonly feeds: Set<string> }
+  >();
 
   constructor(options: Money24hSourceAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? (() => new Date().toISOString());
     this.defaultCommentsLimit = options.defaultCommentsLimit ?? 5;
+  }
+
+  private toApiRawRecord(
+    article: ParsedMoney24hApiArticle,
+    feeds: readonly string[],
+    scopeId: string,
+    collectedAt: string,
+  ): RawSourceRecord {
+    const payload: Money24hRawPayload = money24hRawPayloadSchema.parse({
+      contentType: 'news',
+      externalId: article.externalId,
+      canonicalUrl: article.canonicalUrl,
+      title: article.title,
+      summary: article.summary,
+      content: article.content,
+      contentCompleteness: article.contentCompleteness,
+      authorId: article.authorId,
+      authorName: article.authorName,
+      publishedAt: article.publishedAt,
+      sourceUpdatedAt: null,
+      category: article.category,
+      tags: [...article.taggedSymbols],
+      imageUrls: [...article.imageUrls],
+      likeCount: article.likeCount,
+      commentCount: article.commentCount,
+      shareCount: article.shareCount,
+      viewCount: article.viewCount,
+      ticker: article.taggedSymbols[0] ?? null,
+      taggedSymbols: [...article.taggedSymbols],
+      feeds: [...feeds],
+      rawProfileCode: null,
+      newId: null,
+      fkProfile: null,
+    });
+    return {
+      sourceId: this.id,
+      scopeId,
+      collectedAt,
+      collectionMode: 'incremental',
+      reference: {
+        sourceId: this.id,
+        scopeId,
+        externalId: article.externalId,
+        type: 'news',
+        canonicalUrl: article.canonicalUrl,
+        publishedAt: article.publishedAt,
+        sourceUpdatedAt: null,
+        revision: article.publishedAt,
+      },
+      rawPayload: payload,
+    };
+  }
+
+  async collectPublicFeeds(options: {
+    readonly scopeId?: string;
+    readonly signal: AbortSignal;
+  }): Promise<{
+    readonly references: readonly SourceItemReference[];
+    readonly countByFeed: Record<string, number>;
+    readonly invalidCount: number;
+  }> {
+    const feedUrls: readonly {
+      readonly feed: Money24hFeedName;
+      readonly url: string;
+    }[] = [
+      { feed: 'enterprise_news', url: MONEY24H_ENTERPRISE_NEWS_URL },
+      { feed: 'kol', url: MONEY24H_KOL_POSTS_URL },
+      { feed: 'top_hot', url: MONEY24H_TOP_HOT_URL },
+      { feed: 'top_comment', url: MONEY24H_TOP_COMMENT_URL },
+      { feed: 'academy', url: MONEY24H_ACADEMY_URL },
+    ];
+
+    this.cachedFeedArticles.clear();
+    const countByFeed: Record<string, number> = {};
+    let invalidCount = 0;
+
+    for (const target of feedUrls) {
+      try {
+        const response = await fetchResponse(
+          this.fetchImpl,
+          target.url,
+          options.signal,
+        );
+        const json: unknown = await response.json();
+        const parsed = parseMoney24hArticleFeedResponse(json, target.feed);
+        countByFeed[target.feed] = parsed.items.length;
+        invalidCount += parsed.invalidCount;
+        for (const item of parsed.items) {
+          const existing = this.cachedFeedArticles.get(item.externalId);
+          if (existing) {
+            existing.feeds.add(target.feed);
+            if (
+              existing.article.contentCompleteness !== 'full' &&
+              item.contentCompleteness === 'full'
+            ) {
+              this.cachedFeedArticles.set(item.externalId, {
+                article: item,
+                feeds: existing.feeds,
+              });
+            }
+          } else {
+            this.cachedFeedArticles.set(item.externalId, {
+              article: item,
+              feeds: new Set([target.feed]),
+            });
+          }
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        countByFeed[target.feed] = 0;
+      }
+    }
+
+    const scopeId = options.scopeId ?? 'all-public-feeds';
+    const references: SourceItemReference[] = [];
+    for (const entry of this.cachedFeedArticles.values()) {
+      references.push({
+        sourceId: this.id,
+        scopeId,
+        externalId: entry.article.externalId,
+        type: 'news',
+        canonicalUrl: entry.article.canonicalUrl,
+        publishedAt: entry.article.publishedAt,
+        sourceUpdatedAt: null,
+        revision: entry.article.publishedAt,
+      });
+    }
+
+    return {
+      references,
+      countByFeed,
+      invalidCount,
+    };
   }
 
   async getHealth(): Promise<SourceHealth> {
@@ -179,7 +335,12 @@ export class Money24hSourceAdapter
         tags: comment.ticker ? [comment.ticker] : [],
         imageUrls: [],
         likeCount: comment.likeCount,
+        commentCount: null,
+        shareCount: null,
+        viewCount: null,
         ticker: comment.ticker,
+        taggedSymbols: comment.ticker ? [comment.ticker] : [],
+        feeds: ['stock_comments'],
         rawProfileCode: comment.rawProfileCode,
         newId: comment.newId,
         fkProfile: comment.fkProfile,
@@ -219,45 +380,69 @@ export class Money24hSourceAdapter
     let lastError: unknown = null;
 
     if (context.scopeId !== 'stock-comments') {
-      const feeds =
-        context.scopeId === 'all'
-          ? MONEY24H_DEFAULT_FEEDS
-          : [resolveMoney24hFeed(context.scopeId)];
-
-      for (const feed of feeds) {
-        try {
-          const response = await fetchResponse(
-            this.fetchImpl,
-            feed.url,
-            context.signal,
-          );
-          const html = await response.text();
-          const entries = parseMoney24hListingHtml(html);
-          for (const entry of entries) {
-            if (
-              seenExternalIds.has(entry.externalId) ||
-              seenUrls.has(entry.canonicalUrl)
-            ) {
-              continue;
+      try {
+        const publicFeeds = await this.collectPublicFeeds({
+          scopeId: context.scopeId,
+          signal: context.signal,
+        });
+        for (const ref of publicFeeds.references) {
+          const id = ref.externalId ?? ref.canonicalUrl ?? '';
+          if (id && !seenExternalIds.has(id)) {
+            seenExternalIds.add(id);
+            if (ref.canonicalUrl) {
+              seenUrls.add(ref.canonicalUrl);
             }
-            seenExternalIds.add(entry.externalId);
-            seenUrls.add(entry.canonicalUrl);
-            merged.push({
-              sourceId: this.id,
-              scopeId: context.scopeId,
-              externalId: entry.externalId,
-              type: 'news',
-              canonicalUrl: entry.canonicalUrl,
-              publishedAt: null,
-              sourceUpdatedAt: null,
-              revision: null,
-            });
+            merged.push(ref);
           }
-        } catch (error) {
-          if (error instanceof DOMException && error.name === 'AbortError') {
-            throw error;
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        lastError = error;
+      }
+
+      if (merged.length === 0) {
+        const feeds =
+          context.scopeId === 'all'
+            ? MONEY24H_DEFAULT_FEEDS
+            : [resolveMoney24hFeed(context.scopeId)];
+
+        for (const feed of feeds) {
+          try {
+            const response = await fetchResponse(
+              this.fetchImpl,
+              feed.url,
+              context.signal,
+            );
+            const html = await response.text();
+            const entries = parseMoney24hListingHtml(html);
+            for (const entry of entries) {
+              if (
+                seenExternalIds.has(entry.externalId) ||
+                seenUrls.has(entry.canonicalUrl)
+              ) {
+                continue;
+              }
+              seenExternalIds.add(entry.externalId);
+              seenUrls.add(entry.canonicalUrl);
+              merged.push({
+                sourceId: this.id,
+                scopeId: context.scopeId,
+                externalId: entry.externalId,
+                type: 'news',
+                canonicalUrl: entry.canonicalUrl,
+                publishedAt: null,
+                sourceUpdatedAt: null,
+                revision: null,
+              });
+            }
+          } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+              throw error;
+            }
+            lastError = error;
           }
-          lastError = error;
         }
       }
     }
@@ -319,6 +504,57 @@ export class Money24hSourceAdapter
       });
     }
 
+    if (reference.type === 'news' && reference.externalId) {
+      const cachedFeed = this.cachedFeedArticles.get(reference.externalId);
+      if (cachedFeed) {
+        if (cachedFeed.article.contentCompleteness === 'full') {
+          return this.toApiRawRecord(
+            cachedFeed.article,
+            Array.from(cachedFeed.feeds),
+            context.scopeId,
+            this.now(),
+          );
+        }
+        try {
+          const detailUrl = `${MONEY24H_ARTICLE_DETAIL_URL}?c_news_id=${encodeURIComponent(reference.externalId)}`;
+          const response = await fetchResponse(
+            this.fetchImpl,
+            detailUrl,
+            context.signal,
+          );
+          const json: unknown = await response.json();
+          const detail = parseMoney24hArticleDetailResponse(
+            json,
+            reference.externalId,
+            cachedFeed.article.feed,
+          );
+          if (detail) {
+            return this.toApiRawRecord(
+              {
+                ...cachedFeed.article,
+                ...detail,
+                title: detail.title ?? cachedFeed.article.title,
+                summary: detail.summary ?? cachedFeed.article.summary,
+                publishedAt:
+                  detail.publishedAt ?? cachedFeed.article.publishedAt,
+                taggedSymbols:
+                  detail.taggedSymbols.length > 0
+                    ? detail.taggedSymbols
+                    : cachedFeed.article.taggedSymbols,
+              },
+              Array.from(cachedFeed.feeds),
+              context.scopeId,
+              this.now(),
+            );
+          }
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError') {
+            throw error;
+          }
+        }
+      }
+    }
+
     if (!reference.canonicalUrl) {
       throw createStructuredError({
         code: 'MONEY24H_MISSING_URL',
@@ -346,7 +582,12 @@ export class Money24hSourceAdapter
       contentType: 'news',
       authorId: null,
       likeCount: null,
+      commentCount: null,
+      shareCount: null,
+      viewCount: null,
       ticker: null,
+      taggedSymbols: [],
+      feeds: ['html_listing'],
       rawProfileCode: null,
       newId: null,
       fkProfile: null,
@@ -450,7 +691,12 @@ export class Money24hSourceAdapter
         tags: [...payload.tags],
         imageUrls: [...payload.imageUrls],
         likeCount: payload.likeCount,
+        commentCount: payload.commentCount,
+        shareCount: payload.shareCount,
+        viewCount: payload.viewCount,
         ticker: payload.ticker,
+        taggedSymbols: [...payload.taggedSymbols],
+        feeds: [...payload.feeds],
         rawProfileCode: payload.rawProfileCode,
         newId: payload.newId,
         fkProfile: payload.fkProfile,

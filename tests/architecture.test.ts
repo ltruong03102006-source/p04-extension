@@ -188,5 +188,7 @@ describe('Architecture verification', () => {
     expect(configSource).toContain('https://fireant.vn/*');
     expect(configSource).toContain('https://24hmoney.vn/*');
     expect(configSource).toContain('https://api.24hmoney.vn/*');
+    expect(configSource).toContain('https://enterprise.24hmoney.vn/*');
+    expect(configSource).toContain('https://api-common-t19.24hmoney.vn/*');
   });
 });

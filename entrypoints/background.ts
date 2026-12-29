@@ -53,7 +53,7 @@ export default defineBackground(() => {
 
   const registry = new SourceRegistry();
   registry.register(new MockSourceAdapter());
-  registry.register(new CafefSourceAdapter());
+  registry.register(new CafefSourceAdapter({ seedSymbols: ['MWG'] }));
   registry.register(new FireantSourceAdapter({ authProvider: fireAntAuth }));
   registry.register(new Money24hSourceAdapter());
 

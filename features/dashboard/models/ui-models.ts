@@ -76,6 +76,67 @@ export const getCommentSubtype = (
   return 'stock_comment';
 };
 
+export type MarketDataSubtype = 'stock_price' | 'financial_ratios';
+
+export interface RelatedCompanyDisplay {
+  readonly symbol: string;
+  readonly exchange: string | null;
+  readonly companyName: string | null;
+  readonly companyUrl: string | null;
+}
+
+export const getMarketDataSubtype = (
+  record: FinancialRecord,
+): MarketDataSubtype | null => {
+  if (record.type !== 'market_data') {
+    return null;
+  }
+  const kind = record.metadata['recordKind'];
+  if (kind === 'stock_price' || kind === 'financial_ratios') {
+    return kind;
+  }
+  return null;
+};
+
+export const getTaggedSymbols = (
+  record: FinancialRecord,
+): readonly string[] => {
+  const raw = record.metadata['taggedSymbols'];
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((item): item is string => typeof item === 'string');
+};
+
+export const getRelatedCompanies = (
+  record: FinancialRecord,
+): readonly RelatedCompanyDisplay[] => {
+  const raw = record.metadata['relatedCompanies'];
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: RelatedCompanyDisplay[] = [];
+  for (const item of raw) {
+    if (
+      item !== null &&
+      typeof item === 'object' &&
+      !Array.isArray(item) &&
+      typeof item['symbol'] === 'string'
+    ) {
+      result.push({
+        symbol: item['symbol'],
+        exchange:
+          typeof item['exchange'] === 'string' ? item['exchange'] : null,
+        companyName:
+          typeof item['companyName'] === 'string' ? item['companyName'] : null,
+        companyUrl:
+          typeof item['companyUrl'] === 'string' ? item['companyUrl'] : null,
+      });
+    }
+  }
+  return result;
+};
+
 export const getRecordTypeDisplayLabel = (record: FinancialRecord): string => {
   const subtype = getCommentSubtype(record);
   if (subtype === 'reply') {
@@ -86,6 +147,13 @@ export const getRecordTypeDisplayLabel = (record: FinancialRecord): string => {
   }
   if (subtype === 'stock_comment') {
     return 'Bình luận cổ phiếu';
+  }
+  const marketSubtype = getMarketDataSubtype(record);
+  if (marketSubtype === 'stock_price') {
+    return 'Giá cổ phiếu';
+  }
+  if (marketSubtype === 'financial_ratios') {
+    return 'Chỉ số tài chính';
   }
   return getContentTypeLabel(record.type);
 };

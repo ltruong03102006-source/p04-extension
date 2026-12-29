@@ -74,6 +74,15 @@ export interface CafefArticleFallback {
   readonly category?: string | null;
 }
 
+export type CafefExchange = 'HOSE' | 'HNX' | 'UPCOM';
+
+export interface CafefRelatedCompany {
+  readonly symbol: string;
+  readonly exchange: CafefExchange;
+  readonly companyName: string | null;
+  readonly companyUrl: string;
+}
+
 export interface CafefParsedArticle {
   readonly externalId: string | null;
   readonly canonicalUrl: string;
@@ -86,6 +95,8 @@ export interface CafefParsedArticle {
   readonly sourceUpdatedAt: string | null;
   readonly category: string | null;
   readonly tags: readonly string[];
+  readonly taggedSymbols: readonly string[];
+  readonly relatedCompanies: readonly CafefRelatedCompany[];
   readonly imageUrls: readonly string[];
 }
 
@@ -148,6 +159,98 @@ const extractDetailContentBlock = (html: string): string | null => {
     token = divTokenRegex.exec(rest);
   }
   return null;
+};
+
+const CAFEF_COMPANY_PATH_REGEX =
+  /^\/du-lieu\/(hose|hnx|upcom)\/([a-z][a-z0-9]{1,5})(?:-[^/]+)?\.chn$/i;
+
+const CAFEF_CLASS_ATTR_REGEX = /\bclass=["']([^"']*)["']/i;
+const CAFEF_HREF_ATTR_REGEX = /\bhref=["']([^"']*)["']/i;
+const CAFEF_DATACAFEF_CLASS_REGEX = /(?:^|\s)s-datacafef(?:\s|$)/i;
+
+export const extractCafefRelatedCompanies = (
+  detailHtml: string,
+): {
+  readonly taggedSymbols: readonly string[];
+  readonly relatedCompanies: readonly CafefRelatedCompany[];
+} => {
+  const companies: CafefRelatedCompany[] = [];
+  const symbols: string[] = [];
+  const seenExchangeTicker = new Set<string>();
+  const seenSymbols = new Set<string>();
+
+  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match = anchorRegex.exec(detailHtml);
+
+  while (match !== null) {
+    const attrs = match[1] ?? '';
+    const innerHtml = match[2] ?? '';
+    const classMatch = CAFEF_CLASS_ATTR_REGEX.exec(attrs);
+    const classValue = classMatch?.[1] ?? '';
+
+    if (CAFEF_DATACAFEF_CLASS_REGEX.test(classValue)) {
+      const hrefMatch = CAFEF_HREF_ATTR_REGEX.exec(attrs);
+      const rawHref = hrefMatch?.[1]
+        ? decodeHtmlEntities(hrefMatch[1]).trim()
+        : '';
+
+      if (rawHref.length > 0) {
+        let normalizedUrl: string | null;
+        let parsedUrl: URL | null;
+        try {
+          normalizedUrl = normalizeCanonicalUrl(rawHref, {
+            baseUrl: CAFEF_BASE_URL,
+          });
+          parsedUrl = new URL(normalizedUrl);
+        } catch {
+          normalizedUrl = null;
+          parsedUrl = null;
+        }
+
+        if (
+          normalizedUrl !== null &&
+          parsedUrl !== null &&
+          (parsedUrl.hostname === 'cafef.vn' ||
+            parsedUrl.hostname.endsWith('.cafef.vn'))
+        ) {
+          const pathMatch = CAFEF_COMPANY_PATH_REGEX.exec(parsedUrl.pathname);
+          if (pathMatch) {
+            const rawExchange = pathMatch[1]?.toUpperCase();
+            const rawSymbol = pathMatch[2]?.toUpperCase();
+            if (
+              rawSymbol &&
+              (rawExchange === 'HOSE' ||
+                rawExchange === 'HNX' ||
+                rawExchange === 'UPCOM')
+            ) {
+              const dedupeKey = `${rawExchange}:${rawSymbol}`;
+              if (!seenExchangeTicker.has(dedupeKey)) {
+                seenExchangeTicker.add(dedupeKey);
+                const cleanedName = stripHtmlTags(innerHtml).trim();
+                companies.push({
+                  symbol: rawSymbol,
+                  exchange: rawExchange,
+                  companyName: cleanedName.length > 0 ? cleanedName : null,
+                  companyUrl: normalizedUrl,
+                });
+                if (!seenSymbols.has(rawSymbol)) {
+                  seenSymbols.add(rawSymbol);
+                  symbols.push(rawSymbol);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    match = anchorRegex.exec(detailHtml);
+  }
+
+  return {
+    taggedSymbols: symbols,
+    relatedCompanies: companies,
+  };
 };
 
 const extractImagesFromHtml = (html: string): readonly string[] => {
@@ -301,8 +404,11 @@ export const parseCafefArticleHtml = (
 
   const authorName =
     extractAuthorName(articleLd?.author) ??
+    extractMetaContent(html, 'article:author') ??
     extractMetaContent(html, 'author') ??
     null;
+
+  const metaCategory = extractMetaContent(html, 'article:section');
 
   const rawKeywords = extractMetaContent(html, 'keywords');
   const tags = rawKeywords
@@ -311,6 +417,10 @@ export const parseCafefArticleHtml = (
         .map((tag) => tag.trim())
         .filter((tag) => tag.length > 0)
     : [];
+
+  const extractedCompanies = detailBlock
+    ? extractCafefRelatedCompanies(detailBlock)
+    : { taggedSymbols: [], relatedCompanies: [] };
 
   const imageSet = new Set<string>();
   const addImage = (url: string | null | undefined): void => {
@@ -343,8 +453,10 @@ export const parseCafefArticleHtml = (
     authorName,
     publishedAt,
     sourceUpdatedAt,
-    category: breadcrumbCategory ?? fallback.category ?? null,
+    category: breadcrumbCategory ?? metaCategory ?? fallback.category ?? null,
     tags,
+    taggedSymbols: extractedCompanies.taggedSymbols,
+    relatedCompanies: extractedCompanies.relatedCompanies,
     imageUrls: Array.from(imageSet),
   };
 };

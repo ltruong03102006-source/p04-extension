@@ -15,7 +15,9 @@ import {
   getRecordSummary,
   getRecordTypeDisplayLabel,
   getRelatedArticleComments,
+  getRelatedCompanies,
   getSourcePresentation,
+  getTaggedSymbols,
   type TimeRangeFilter,
 } from '../models/ui-models';
 import {
@@ -60,7 +62,10 @@ export const DataExplorerScreen = () => {
     setIsLoading(true);
     setError(null);
     const contentTypeParam: ContentType | undefined =
-      nextType === 'news' || nextType === 'post' || nextType === 'comment'
+      nextType === 'news' ||
+      nextType === 'post' ||
+      nextType === 'comment' ||
+      nextType === 'market_data'
         ? nextType
         : undefined;
     const response = await listPersistedRecords({
@@ -176,6 +181,50 @@ export const DataExplorerScreen = () => {
             </a>
           )}
         </article>
+
+        {(getTaggedSymbols(selected).length > 0 ||
+          getRelatedCompanies(selected).length > 0) && (
+          <section className="surface-card">
+            <h3 className="card-title">Mã &amp; Doanh nghiệp liên quan</h3>
+            {getTaggedSymbols(selected).length > 0 && (
+              <div className="row-list">
+                <span className="row-sub">
+                  Mã: {getTaggedSymbols(selected).join(', ')}
+                </span>
+              </div>
+            )}
+            {getRelatedCompanies(selected).length > 0 && (
+              <div className="row-list">
+                {getRelatedCompanies(selected).map((company) => (
+                  <div
+                    key={`${company.exchange ?? 'UNK'}:${company.symbol}`}
+                    className="list-row"
+                  >
+                    <div className="row-text">
+                      <span className="row-title">
+                        {company.symbol}
+                        {company.exchange ? ` · ${company.exchange}` : ''}
+                      </span>
+                      {company.companyName && (
+                        <span className="row-sub">{company.companyName}</span>
+                      )}
+                    </div>
+                    {company.companyUrl && (
+                      <a
+                        href={company.companyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="detail-link"
+                      >
+                        <ExternalLinkIcon />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {selected.type === 'news' && relatedComments.length > 0 && (
           <section className="surface-card">
@@ -323,6 +372,7 @@ export const DataExplorerScreen = () => {
             <option value="news">Tin tức</option>
             <option value="post">Bài viết</option>
             <option value="comment">Bình luận</option>
+            <option value="market_data">Thị trường</option>
           </select>
 
           <select

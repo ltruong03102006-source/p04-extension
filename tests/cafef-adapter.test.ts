@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   CafefSourceAdapter,
   extractCafefArticleId,
+  extractCafefRelatedCompanies,
   parseCafefArticleHtml,
   parseCafefRss,
   toIsoUtcTimestamp,
@@ -148,11 +149,13 @@ describe('CafeF parsers', () => {
     expect(full.authorName).toBe('Mai Chi');
     expect(full.category).toBe('Thị trường chứng khoán');
     expect(full.tags).toEqual(['chứng khoán', 'VN-Index', 'doanh nghiệp']);
+    expect(full.taggedSymbols).toEqual([]);
+    expect(full.relatedCompanies).toEqual([]);
     expect(full.sourceUpdatedAt).toBe('2026-12-28T07:27:34.000Z');
     expect(full.content).toContain('Nội dung đầy đủ.');
 
     const summaryOnly = parseCafefArticleHtml(
-      '<html><head><meta property="og:title" content="Chỉ có tóm tắt" /><meta property="og:description" content="Mô tả ngắn." /></head><body></body></html>',
+      '<html><head><meta property="og:title" content="Chỉ có tóm tắt" /><meta property="og:description" content="Mô tả ngắn." /><meta property="article:author" content="Biên tập CafeF" /><meta property="article:section" content="Doanh nghiệp" /></head><body></body></html>',
       {
         externalId: '188261228142619999',
         canonicalUrl: 'https://cafef.vn/chi-co-tom-tat-188261228142619999.chn',
@@ -160,6 +163,10 @@ describe('CafeF parsers', () => {
     );
     expect(summaryOnly.contentCompleteness).toBe('summary_only');
     expect(summaryOnly.content).toBe('Mô tả ngắn.');
+    expect(summaryOnly.authorName).toBe('Biên tập CafeF');
+    expect(summaryOnly.category).toBe('Doanh nghiệp');
+    expect(summaryOnly.taggedSymbols).toEqual([]);
+    expect(summaryOnly.relatedCompanies).toEqual([]);
 
     expect(() =>
       parseCafefArticleHtml('', {
@@ -167,6 +174,67 @@ describe('CafeF parsers', () => {
         canonicalUrl: 'https://cafef.vn/empty.chn',
       }),
     ).toThrow();
+  });
+
+  it('extracts and deduplicates HOSE, HNX, and UPCOM company links strictly from .detail-content', () => {
+    const htmlWithCompanies = `<!doctype html>
+<html>
+  <head>
+    <meta property="og:title" content="MWG tăng trưởng mạnh" />
+    <meta property="article:author" content="Nguyễn An" />
+    <meta property="article:section" content="Doanh nghiệp" />
+  </head>
+  <body>
+    <a class="s-datacafef" href="/du-lieu/hose/outside-cong-ty-ngoai.chn">OUTSIDE</a>
+    <div class="detail-content afcbc-body">
+      <p>Cổ phiếu <a class="s-datacafef" href="/du-lieu/hose/mwg-cong-ty-co-phan-dau-tu-the-gioi-di-dong.chn">Thế Giới Di Động</a> dẫn đầu.</p>
+      <p>Lặp lại <a class="s-datacafef" href="https://cafef.vn/du-lieu/hose/mwg-cong-ty-co-phan-dau-tu-the-gioi-di-dong.chn?utm_source=test">MWG</a> không được trùng.</p>
+      <p>Cùng với <a class="s-datacafef" href="/du-lieu/hnx/shs-cong-ty-chung-khoan-sai-gon-ha-noi.chn">SHS</a> và <a class="s-datacafef" href="/du-lieu/upcom/bsr-loc-hoa-dau-binh-son.chn">BSR</a>.</p>
+      <p>Link ngoài bị bỏ qua: <a class="s-datacafef" href="https://evil.example/du-lieu/hose/vcb-fake.chn">VCB</a>.</p>
+      <p>Link sai sàn bị bỏ qua: <a class="s-datacafef" href="/du-lieu/otc/abc-fake.chn">ABC</a>.</p>
+      <p>Link thường không class bị bỏ qua: <a href="/du-lieu/hose/fpt-cong-ty-fpt.chn">FPT</a>.</p>
+      <p>Chữ viết hoa CEO, USD, GDP không bị suy đoán thành mã cổ phiếu.</p>
+    </div>
+  </body>
+</html>`;
+
+    const parsed = parseCafefArticleHtml(htmlWithCompanies, {
+      externalId: '188261229000000001',
+      canonicalUrl: 'https://cafef.vn/mwg-tang-truong-188261229000000001.chn',
+    });
+
+    expect(parsed.authorName).toBe('Nguyễn An');
+    expect(parsed.category).toBe('Doanh nghiệp');
+    expect(parsed.taggedSymbols).toEqual(['MWG', 'SHS', 'BSR']);
+    expect(parsed.relatedCompanies).toEqual([
+      {
+        symbol: 'MWG',
+        exchange: 'HOSE',
+        companyName: 'Thế Giới Di Động',
+        companyUrl:
+          'https://cafef.vn/du-lieu/hose/mwg-cong-ty-co-phan-dau-tu-the-gioi-di-dong.chn',
+      },
+      {
+        symbol: 'SHS',
+        exchange: 'HNX',
+        companyName: 'SHS',
+        companyUrl:
+          'https://cafef.vn/du-lieu/hnx/shs-cong-ty-chung-khoan-sai-gon-ha-noi.chn',
+      },
+      {
+        symbol: 'BSR',
+        exchange: 'UPCOM',
+        companyName: 'BSR',
+        companyUrl:
+          'https://cafef.vn/du-lieu/upcom/bsr-loc-hoa-dau-binh-son.chn',
+      },
+    ]);
+
+    const direct = extractCafefRelatedCompanies(
+      '<p>Không có liên kết doanh nghiệp, chỉ có HPG và VIC.</p>',
+    );
+    expect(direct.taggedSymbols).toEqual([]);
+    expect(direct.relatedCompanies).toEqual([]);
   });
 });
 
@@ -313,5 +381,101 @@ describe('CafeF adapter end-to-end pipeline', () => {
     });
     expect(exported.exportedCount).toBe(2);
     expect(downloader.lastContent.split('\n')).toHaveLength(2);
+    expect(downloader.lastContent).toContain('"taggedSymbols":[]');
+    expect(downloader.lastContent).toContain('"relatedCompanies":[]');
+  });
+
+  it('persists CafeF taggedSymbols and relatedCompanies into IndexedDB and exports JSON', async () => {
+    const mwgHtml = `<!doctype html>
+<html>
+  <head>
+    <meta property="og:title" content="MWG báo lãi quý mới" />
+    <meta property="article:author" content="Phóng viên CafeF" />
+    <meta property="article:section" content="Thị trường chứng khoán" />
+  </head>
+  <body>
+    <div class="detail-content afcbc-body">
+      <p>Tin về <a class="s-datacafef" href="/du-lieu/hose/mwg-cong-ty-co-phan-dau-tu-the-gioi-di-dong.chn">CTCP Đầu tư Thế Giới Di Động</a>.</p>
+    </div>
+  </body>
+</html>`;
+
+    const adapter = new CafefSourceAdapter({
+      fetchImpl: async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('.rss')) {
+          return new Response(SAMPLE_RSS, { status: 200 });
+        }
+        return new Response(mwgHtml, { status: 200 });
+      },
+      now: () => '2026-12-29T03:20:00Z',
+    });
+
+    const db = new FinancialCollectorDatabase(
+      `test-cafef-symbols-${(cafefDbCounter += 1)}`,
+    );
+    await initializeDatabase(db);
+    dbs.push(db);
+
+    const persistence = new RecordPersistenceService({
+      db,
+      hashService: new WebCryptoHashService(),
+      now: () => '2026-12-29T03:20:00Z',
+    });
+    const pipeline = new ProcessingPipeline(persistence);
+    const page = await adapter.collect({
+      scopeId: 'thi-truong-chung-khoan',
+      checkpoint: null,
+      cursor: null,
+      limit: 5,
+      mode: 'initial',
+      signal: new AbortController().signal,
+    });
+    const res = await pipeline.processBatch({
+      rawRecords: page.rawRecords,
+      adapter,
+      collectedAt: '2026-12-29T03:20:00Z',
+      checkpoint: {
+        schemaVersion: 1,
+        sourceId: 'cafef',
+        scopeId: 'thi-truong-chung-khoan',
+        cursor: null,
+        highWatermark: null,
+        lastSeenExternalId: null,
+        lastSuccessfulCollectedAt: null,
+      },
+    });
+    expect(res.insertedCount).toBe(1);
+
+    const recordRepo = new DexieFinancialRecordRepository(db);
+    const saved = await recordRepo.query({ sourceId: 'cafef' });
+    expect(saved.items[0]?.metadata['taggedSymbols']).toEqual(['MWG']);
+    expect(saved.items[0]?.metadata['relatedCompanies']).toEqual([
+      {
+        symbol: 'MWG',
+        exchange: 'HOSE',
+        companyName: 'CTCP Đầu tư Thế Giới Di Động',
+        companyUrl:
+          'https://cafef.vn/du-lieu/hose/mwg-cong-ty-co-phan-dau-tu-the-gioi-di-dong.chn',
+      },
+    ]);
+
+    const downloader = new MemoryDownloader();
+    const dispatcher = new DeliveryDispatcher({
+      outboxRepository: new DexieOutboxRepository(db),
+      deliveryStateRepository: new DexieDeliveryStateRepository(db),
+      exportBatchRepository: new DexieExportBatchRepository(db),
+      recordRepository: recordRepo,
+      fileSink: new FileExportSink({ downloader, format: 'json' }),
+      downloader,
+      now: () => Date.parse('2026-12-29T03:21:00Z'),
+    });
+    const exported = await dispatcher.exportIncremental({
+      format: 'json',
+      filter: { sourceId: 'cafef' },
+    });
+    expect(exported.exportedCount).toBe(1);
+    expect(downloader.lastContent).toContain('"MWG"');
+    expect(downloader.lastContent).toContain('"exchange": "HOSE"');
   });
 });

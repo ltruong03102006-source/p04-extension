@@ -22,6 +22,7 @@ export default defineConfig({
       'https://web.telegram.org/*',
       'https://t.me/*',
       'https://www.facebook.com/*',
+      'https://chat.zalo.me/*',
     ],
   },
   vite: () => ({

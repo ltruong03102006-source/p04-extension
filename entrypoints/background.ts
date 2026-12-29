@@ -37,6 +37,7 @@ import {
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
 import { createFacebookMessageHandler } from '@/infrastructure/browser/facebook-handlers';
 import { createTelegramMessageHandler } from '@/infrastructure/browser/telegram-handlers';
+import { createZaloMessageHandler } from '@/infrastructure/browser/zalo-handlers';
 import { socialDomEventMessageSchema } from '@/infrastructure/messaging';
 import {
   COLLECTION_ALARM_NAME,
@@ -188,6 +189,13 @@ export default defineBackground(() => {
     recordRepository,
     ensureDatabaseReady: () => initializeDatabase(database),
   });
+  const routeZaloMessage = createZaloMessageHandler({
+    extensionId: browser.runtime.id,
+    targetRegistry: socialTargetRegistry,
+    settingsRepository,
+    recordRepository,
+    ensureDatabaseReady: () => initializeDatabase(database),
+  });
 
   browser.runtime.onInstalled.addListener(() => {
     void initializeDatabase(database).then(() => lifecycle.handleStartup());
@@ -236,8 +244,14 @@ export default defineBackground(() => {
         sender.id === browser.runtime.id &&
         typeof sender.url === 'string' &&
         sender.url.startsWith('https://www.facebook.com/');
+      const fromZaloTab =
+        source === 'zalo' &&
+        containerId.startsWith('g') &&
+        sender.id === browser.runtime.id &&
+        typeof sender.url === 'string' &&
+        sender.url.startsWith('https://chat.zalo.me/');
 
-      if (fromTelegramTab || fromFacebookTab) {
+      if (fromTelegramTab || fromFacebookTab || fromZaloTab) {
         void initializeDatabase(database)
           .then(() => {
             if (fromTelegramTab) {
@@ -247,6 +261,17 @@ export default defineBackground(() => {
                 containerType: containerId.startsWith('-100')
                   ? 'channel'
                   : 'group',
+                displayName: events[0]?.containerName ?? containerId,
+                enabled: true,
+                preferredMethod: 'dom',
+                permissionStatus: 'authorized',
+                collectionStatus: 'collecting',
+              });
+            } else if (fromZaloTab) {
+              socialTargetRegistry.register({
+                source: 'zalo',
+                containerId,
+                containerType: 'group',
                 displayName: events[0]?.containerName ?? containerId,
                 enabled: true,
                 preferredMethod: 'dom',
@@ -296,30 +321,40 @@ export default defineBackground(() => {
       return false;
     }
 
-    void routeFacebookMessage(message, {
+    void routeZaloMessage(message, {
       id: sender.id,
       url: sender.url,
       tab: sender.tab ? { id: sender.tab.id } : undefined,
-    }).then((facebookResponse) => {
-      if (facebookResponse !== null) {
-        sendResponse(facebookResponse);
+    }).then((zaloResponse) => {
+      if (zaloResponse !== null) {
+        sendResponse(zaloResponse);
         return;
       }
-      void routeTelegramMessage(message, {
+      void routeFacebookMessage(message, {
         id: sender.id,
         url: sender.url,
         tab: sender.tab ? { id: sender.tab.id } : undefined,
-      }).then((telegramResponse) => {
-        if (telegramResponse !== null) {
-          sendResponse(telegramResponse);
+      }).then((facebookResponse) => {
+        if (facebookResponse !== null) {
+          sendResponse(facebookResponse);
           return;
         }
-        void routeMessage(message, {
+        void routeTelegramMessage(message, {
           id: sender.id,
           url: sender.url,
           tab: sender.tab ? { id: sender.tab.id } : undefined,
-        }).then((response) => {
-          sendResponse(response);
+        }).then((telegramResponse) => {
+          if (telegramResponse !== null) {
+            sendResponse(telegramResponse);
+            return;
+          }
+          void routeMessage(message, {
+            id: sender.id,
+            url: sender.url,
+            tab: sender.tab ? { id: sender.tab.id } : undefined,
+          }).then((response) => {
+            sendResponse(response);
+          });
         });
       });
     });

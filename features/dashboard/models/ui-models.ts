@@ -48,6 +48,13 @@ export const SOURCE_PRESENTATIONS: Record<string, SourcePresentation> = {
     accent: '#1877f2',
     description: 'Bài viết từ Page/Group Facebook được phép theo dõi.',
   },
+  zalo: {
+    id: 'zalo',
+    label: 'Zalo',
+    shortLabel: 'ZL',
+    accent: '#0068ff',
+    description: 'Tin nhắn từ nhóm Zalo Web được phép (chưa xác minh selector).',
+  },
   mock: {
     id: 'mock',
     label: 'Mock (Thử nghiệm)',

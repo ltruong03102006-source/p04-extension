@@ -21,8 +21,7 @@ import {
   ErrorBanner,
   StatusPill,
 } from '../components/ui-primitives';
-import { TelegramSourcePanel } from '../components/telegram-source-panel';
-import { FacebookSourcePanel } from '../components/facebook-source-panel';
+import { SocialDashboardSection } from '../components/social-dashboard-section';
 
 export const SourcesScreen = ({
   snapshot,
@@ -293,9 +292,9 @@ export const SourcesScreen = ({
         );
       })}
 
-      <h2 className="card-title">Mạng xã hội</h2>
-      <TelegramSourcePanel />
-      <FacebookSourcePanel />
+      <SocialDashboardSection
+        recordsBySource={snapshot.storageStats?.recordsBySource ?? {}}
+      />
     </>
   );
 };

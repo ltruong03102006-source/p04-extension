@@ -107,3 +107,11 @@ export {
   type FacebookRuntimeMessage,
   type FacebookStatusData,
 } from './facebook-messages';
+export {
+  zaloConfigPersistedSchema,
+  zaloRuntimeMessageSchema,
+  zaloStatusDataSchema,
+  type ZaloConfigPersisted,
+  type ZaloRuntimeMessage,
+  type ZaloStatusData,
+} from './zalo-messages';

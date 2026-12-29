@@ -137,6 +137,29 @@ export const getRelatedCompanies = (
   return result;
 };
 
+export const getRecordFeeds = (record: FinancialRecord): readonly string[] => {
+  const raw = record.metadata['feeds'];
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((item): item is string => typeof item === 'string');
+};
+
+export const getContentFormat = (record: FinancialRecord): string | null => {
+  const raw = record.metadata['contentFormat'];
+  return typeof raw === 'string' ? raw : null;
+};
+
+export const getRecordVideoUrls = (
+  record: FinancialRecord,
+): readonly string[] => {
+  const raw = record.metadata['videoUrls'];
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.filter((item): item is string => typeof item === 'string');
+};
+
 export const getRecordTypeDisplayLabel = (record: FinancialRecord): string => {
   const subtype = getCommentSubtype(record);
   if (subtype === 'reply') {
@@ -154,6 +177,12 @@ export const getRecordTypeDisplayLabel = (record: FinancialRecord): string => {
   }
   if (marketSubtype === 'financial_ratios') {
     return 'Chỉ số tài chính';
+  }
+  if (getContentFormat(record) === 'short') {
+    return 'Shorts';
+  }
+  if (record.type === 'post') {
+    return 'Bài cộng đồng';
   }
   return getContentTypeLabel(record.type);
 };
@@ -184,15 +213,28 @@ export const computeRecordBreakdown = (
   records: readonly FinancialRecord[],
 ): {
   readonly articles: number;
+  readonly communityPosts: number;
+  readonly kol: number;
+  readonly shorts: number;
   readonly stockComments: number;
   readonly articleComments: number;
   readonly replies: number;
 } => {
   let articles = 0;
+  let communityPosts = 0;
+  let kol = 0;
+  let shorts = 0;
   let stockComments = 0;
   let articleComments = 0;
   let replies = 0;
   for (const record of records) {
+    const feeds = getRecordFeeds(record);
+    if (feeds.includes('kol')) {
+      kol += 1;
+    }
+    if (getContentFormat(record) === 'short' || feeds.includes('shorts')) {
+      shorts += 1;
+    }
     if (record.type === 'comment') {
       const subtype = getCommentSubtype(record);
       if (subtype === 'reply') {
@@ -202,11 +244,21 @@ export const computeRecordBreakdown = (
       } else {
         stockComments += 1;
       }
+    } else if (record.type === 'post') {
+      communityPosts += 1;
     } else {
       articles += 1;
     }
   }
-  return { articles, stockComments, articleComments, replies };
+  return {
+    articles,
+    communityPosts,
+    kol,
+    shorts,
+    stockComments,
+    articleComments,
+    replies,
+  };
 };
 
 export const getContentTypeLabel = (type: string): string => {

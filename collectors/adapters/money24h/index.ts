@@ -45,6 +45,15 @@ export {
   type Money24hListingEntry,
 } from './money24h-listing-parser';
 export {
+  MONEY24H_COMMUNITY_FEED_URL,
+  MONEY24H_SHORTS_FEED_URL,
+  parseMoney24hCommunityFeedResponse,
+  parseMoney24hShortsFeedResponse,
+  type Money24hContentFormat,
+  type ParseMoney24hSocialResult,
+  type ParsedMoney24hSocialItem,
+} from './money24h-social-parser';
+export {
   Money24hSourceAdapter,
   money24hRawPayloadSchema,
   type Money24hRawPayload,

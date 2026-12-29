@@ -14,6 +14,7 @@ import {
   getRecordImageUrls,
   getRecordSummary,
   getRecordTypeDisplayLabel,
+  getRecordVideoUrls,
   getRelatedArticleComments,
   getRelatedCompanies,
   getSourcePresentation,
@@ -168,6 +169,23 @@ export const DataExplorerScreen = () => {
           <div className="detail-body">
             {selected.content ?? 'Không có nội dung chi tiết.'}
           </div>
+
+          {getRecordVideoUrls(selected).length > 0 && (
+            <div className="row-list">
+              {getRecordVideoUrls(selected).map((videoUrl) => (
+                <a
+                  key={videoUrl}
+                  href={videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="detail-link"
+                >
+                  <span>Mở video gốc</span>
+                  <ExternalLinkIcon />
+                </a>
+              ))}
+            </div>
+          )}
 
           {selected.canonicalUrl && (
             <a
@@ -408,7 +426,8 @@ export const DataExplorerScreen = () => {
         </div>
         {hasLoaded && (
           <div className="row-sub">
-            Bài viết: {breakdown.articles} · BL cổ phiếu:{' '}
+            Tin tức: {breakdown.articles} · Cộng đồng: {breakdown.communityPosts}{' '}
+            · KOL: {breakdown.kol} · Shorts: {breakdown.shorts} · BL cổ phiếu:{' '}
             {breakdown.stockComments} · BL bài viết: {breakdown.articleComments}{' '}
             · Phản hồi: {breakdown.replies}
           </div>

@@ -1,4 +1,9 @@
-import type { SocialRecord } from '@/core/contracts';
+import {
+  SOCIAL_RECORD_SCHEMA_VERSION,
+  buildSocialStableKey,
+  socialRecordSchema,
+  type SocialRecord,
+} from '@/core/contracts';
 import {
   extractFacebookPostIdFromUrl,
   isFacebookUrl,
@@ -203,4 +208,98 @@ export const parseFacebookDomCandidate = (
       },
     },
   };
+};
+
+export interface FacebookDomCommentInput {
+  readonly containerId: string;
+  readonly containerName: string | null;
+  readonly commentPermalink: string;
+  readonly contentText: string | null;
+  readonly ariaLabel: string | null;
+  readonly collectedAt: string;
+}
+
+export const parseFacebookDomComment = (
+  input: FacebookDomCommentInput,
+): SocialRecord | null => {
+  const containerId = input.containerId.trim();
+  const content = input.contentText?.trim() ?? '';
+  if (containerId.length === 0 || content.length === 0) {
+    return null;
+  }
+  if (!isFacebookUrl(input.commentPermalink)) {
+    return null;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(input.commentPermalink);
+  } catch {
+    return null;
+  }
+
+  const rootCommentId = parsedUrl.searchParams.get('comment_id')?.trim() || null;
+  const replyCommentId =
+    parsedUrl.searchParams.get('reply_comment_id')?.trim() || null;
+  const externalId = replyCommentId ?? rootCommentId;
+  if (!externalId) {
+    return null;
+  }
+
+  const cleanPostUrl = input.commentPermalink.split('?')[0] ?? input.commentPermalink;
+  const parentPostId = extractFacebookPostIdFromUrl(cleanPostUrl);
+  const isReply = replyCommentId !== null && rootCommentId !== null;
+  const parentId = isReply
+    ? buildSocialStableKey({
+        source: 'facebook',
+        type: 'comment',
+        containerId,
+        externalId: rootCommentId,
+        sourceUrl: null,
+      })
+    : parentPostId
+      ? buildSocialStableKey({
+          source: 'facebook',
+          type: 'post',
+          containerId,
+          externalId: parentPostId,
+          sourceUrl: null,
+        })
+      : null;
+
+  const stableId = buildSocialStableKey({
+    source: 'facebook',
+    type: 'comment',
+    containerId,
+    externalId,
+    sourceUrl: null,
+  });
+
+  return socialRecordSchema.parse({
+    id: stableId,
+    schemaVersion: SOCIAL_RECORD_SCHEMA_VERSION,
+    source: 'facebook',
+    type: 'comment',
+    externalId,
+    containerId,
+    containerName: input.containerName?.trim() || null,
+    content,
+    parentId,
+    rootId: parentPostId ?? rootCommentId ?? externalId,
+    publishedAt: null,
+    updatedAt: null,
+    collectedAt: input.collectedAt,
+    sourceUrl: cleanPostUrl,
+    collectionMethod: 'dom',
+    identityConfidence: 'high',
+    metadata: {
+      isReply,
+      parentPostId,
+      rootCommentId,
+      replyCommentId,
+      ariaLabel: input.ariaLabel?.trim() || null,
+      timestampVerified: false,
+      isMock: false,
+    },
+  });
 };

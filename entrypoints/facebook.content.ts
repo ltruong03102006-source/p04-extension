@@ -5,6 +5,7 @@ import {
   FACEBOOK_VIRTUALIZED_ATTR,
   dedupeElementsByIdentity,
   parseFacebookDomCandidate,
+  parseFacebookDomComment,
 } from '@/collectors/adapters/facebook';
 import type { SocialRecord } from '@/core/contracts';
 
@@ -148,6 +149,41 @@ export default defineContentScript({
           continue;
         }
         events.push(parsed.record);
+      }
+
+      if (events.length < MAX_BATCH_SIZE) {
+        const commentArticles = Array.from(
+          document.querySelectorAll<HTMLElement>('div[role="article"]'),
+        );
+        for (const article of commentArticles) {
+          if (events.length >= MAX_BATCH_SIZE) {
+            break;
+          }
+          const commentLink = article.querySelector<HTMLAnchorElement>(
+            'a[href*="/posts/"][href*="comment_id="], a[href*="/permalink/"][href*="comment_id="]',
+          );
+          if (!commentLink) {
+            continue;
+          }
+          const textBlocks = Array.from(
+            article.querySelectorAll<HTMLElement>('div[dir="auto"]'),
+          )
+            .map((node) => node.textContent?.trim() ?? '')
+            .filter((text) => text.length > 0);
+          const contentText = textBlocks.join('\n').trim();
+          const commentRecord = parseFacebookDomComment({
+            containerId: target.containerId,
+            containerName: document.title.trim() || null,
+            commentPermalink: commentLink.href,
+            contentText,
+            ariaLabel: article.getAttribute('aria-label'),
+            collectedAt,
+          });
+          if (!commentRecord || sentIds.has(commentRecord.id)) {
+            continue;
+          }
+          events.push(commentRecord);
+        }
       }
 
       if (events.length === 0) {

@@ -5,8 +5,10 @@ export {
   dedupeElementsByIdentity,
   isCommentPermalink,
   parseFacebookDomCandidate,
+  parseFacebookDomComment,
   resolveFacebookPostIdentityFromLinks,
   type FacebookDomCandidateInput,
+  type FacebookDomCommentInput,
   type FacebookDomParseResult,
   type FacebookIdentityResolution,
 } from './facebook-dom-parser';

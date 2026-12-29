@@ -140,6 +140,7 @@ export const toFinancialRecordFromSocial = (
 ): FinancialRecord => {
   const isSpaFragmentUrl =
     record.sourceUrl !== null && record.sourceUrl.includes('#');
+  const useNullCanonical = isSpaFragmentUrl || record.type === 'comment';
   return financialRecordSchema.parse({
     schemaVersion: RECORD_SCHEMA_VERSION,
     id: record.id,
@@ -148,7 +149,7 @@ export const toFinancialRecordFromSocial = (
     type: record.type,
     title: record.containerName,
     content: record.content,
-    canonicalUrl: isSpaFragmentUrl ? null : record.sourceUrl,
+    canonicalUrl: useNullCanonical ? null : record.sourceUrl,
     author: null,
     parentId: record.parentId,
     publishedAt: record.publishedAt,

@@ -6,6 +6,7 @@ export {
   isCommentPermalink,
   parseFacebookDomCandidate,
   parseFacebookDomComment,
+  parseFacebookTimestamp,
   resolveFacebookPostIdentityFromLinks,
   type FacebookDomCandidateInput,
   type FacebookDomCommentInput,

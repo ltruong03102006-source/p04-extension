@@ -133,12 +133,24 @@ export default defineContentScript({
           container.querySelectorAll<HTMLAnchorElement>('a[href]'),
         );
         const candidateLinks = linkNodes.map((anchor) => anchor.href);
+        const timestampLink = linkNodes.find(
+          (anchor) =>
+            (anchor.href.includes('/posts/') ||
+              anchor.href.includes('/permalink/')) &&
+            (anchor.getAttribute('aria-label') ||
+              anchor.textContent?.trim()),
+        );
+        const timestampText =
+          timestampLink?.getAttribute('aria-label') ??
+          timestampLink?.textContent?.trim() ??
+          null;
         const parsed = parseFacebookDomCandidate({
           containerId: target.containerId,
           containerType: target.containerType,
           containerName: document.title.trim() || null,
           contentText: text,
           candidateLinks,
+          timestampText,
           messageElementCount: messageCount,
           isPlaceholder: text.length === 0,
           isVirtualizedBoundary: isVirtualized,

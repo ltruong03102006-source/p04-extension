@@ -5,6 +5,8 @@ import {
   dedupeElementsByIdentity,
   isCommentPermalink,
   parseFacebookDomCandidate,
+  parseFacebookDomComment,
+  parseFacebookTimestamp,
   resolveFacebookPostIdentityFromLinks,
 } from '@/collectors/adapters/facebook';
 
@@ -175,5 +177,36 @@ describe('Phase 9.4.2 Facebook DOM parser (synthetic fixtures)', () => {
       expect(res.record.metadata['timestampVerified']).toBe(false);
       expect(res.record.metadata['virtualizedBoundary']).toBe(true);
     }
+  });
+
+  it('parses Vietnamese absolute dates and relative timestamps for posts and comments', () => {
+    const refMs = Date.parse('2026-12-29T09:15:00.000Z');
+    const vnAbs = parseFacebookTimestamp(
+      'Thứ Năm, 15 Tháng 5, 2025 lúc 10:23',
+      refMs,
+    );
+    expect(vnAbs).toBe(new Date(2025, 4, 15, 10, 23, 0, 0).toISOString());
+
+    expect(parseFacebookTimestamp('2 giờ trước', refMs)).toBe(
+      new Date(refMs - 2 * 3_600_000).toISOString(),
+    );
+    expect(parseFacebookTimestamp('1 năm trước', refMs)).toBe(
+      new Date(refMs - 365 * 86_400_000).toISOString(),
+    );
+    expect(parseFacebookTimestamp('không rõ định dạng', refMs)).toBeNull();
+
+    const comment = parseFacebookDomComment({
+      containerId: 'taichinhchungkhoanvnd',
+      containerName: 'Tài Chính Chứng Khoán',
+      commentPermalink:
+        'https://www.facebook.com/taichinhchungkhoanvnd/posts/pfbid02Test/?comment_id=681',
+      contentText: 'Bài viết rất hữu ích',
+      ariaLabel: 'Bình luận dưới tên Nguyễn A vào 1 năm trước',
+      collectedAt: '2026-12-29T09:15:00.000Z',
+    });
+    expect(comment?.publishedAt).toBe(
+      new Date(refMs - 365 * 86_400_000).toISOString(),
+    );
+    expect(comment?.metadata['timestampVerified']).toBe(true);
   });
 });

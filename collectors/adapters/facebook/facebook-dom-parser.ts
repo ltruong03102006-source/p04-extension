@@ -111,12 +111,85 @@ export const resolveFacebookPostIdentityFromLinks = (
   };
 };
 
+export const parseFacebookTimestamp = (
+  raw: string | null | undefined,
+  referenceNowMs: number = Date.now(),
+): string | null => {
+  if (!raw) {
+    return null;
+  }
+  const text = raw.trim().toLowerCase();
+  if (text.length === 0) {
+    return null;
+  }
+
+  if (text === 'vừa xong' || text === 'just now') {
+    return new Date(referenceNowMs).toISOString();
+  }
+
+  const vnFullDate =
+    /(\d{1,2})\s*tháng\s*(\d{1,2})(?:[,\s]+(\d{4}))?(?:\s+lúc\s+(\d{1,2}):(\d{2}))?/i.exec(
+      text,
+    );
+  if (vnFullDate?.[1] && vnFullDate[2]) {
+    const day = Number.parseInt(vnFullDate[1], 10);
+    const month = Number.parseInt(vnFullDate[2], 10);
+    const refDate = new Date(referenceNowMs);
+    const year = vnFullDate[3]
+      ? Number.parseInt(vnFullDate[3], 10)
+      : refDate.getFullYear();
+    const hour = vnFullDate[4] ? Number.parseInt(vnFullDate[4], 10) : 0;
+    const minute = vnFullDate[5] ? Number.parseInt(vnFullDate[5], 10) : 0;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const candidate = new Date(year, month - 1, day, hour, minute, 0, 0);
+      if (Number.isFinite(candidate.getTime())) {
+        return candidate.toISOString();
+      }
+    }
+  }
+
+  const relMatch =
+    /(\d+)\s*(phút|giờ|ngày|tuần|tháng|năm|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|week|weeks|month|months|year|years|m|h|d|w)(?=$|[\s,.;:!?])/i.exec(
+      text,
+    );
+  if (relMatch?.[1] && relMatch[2]) {
+    const amount = Number.parseInt(relMatch[1], 10);
+    const unit = relMatch[2].toLowerCase();
+    if (Number.isFinite(amount) && amount >= 0) {
+      let unitMs = 0;
+      if (unit === 'phút' || unit.startsWith('min') || unit === 'm') {
+        unitMs = 60_000;
+      } else if (unit === 'giờ' || unit.startsWith('h')) {
+        unitMs = 3_600_000;
+      } else if (unit === 'ngày' || unit.startsWith('d')) {
+        unitMs = 86_400_000;
+      } else if (unit === 'tuần' || unit.startsWith('w')) {
+        unitMs = 7 * 86_400_000;
+      } else if (unit === 'tháng' || unit.startsWith('month')) {
+        unitMs = 30 * 86_400_000;
+      } else if (unit === 'năm' || unit.startsWith('year')) {
+        unitMs = 365 * 86_400_000;
+      }
+      if (unitMs > 0) {
+        return new Date(referenceNowMs - amount * unitMs).toISOString();
+      }
+    }
+  }
+
+  const nativeMs = Date.parse(raw.trim());
+  if (Number.isFinite(nativeMs)) {
+    return new Date(nativeMs).toISOString();
+  }
+  return null;
+};
+
 export interface FacebookDomCandidateInput {
   readonly containerId: string;
   readonly containerType: 'page' | 'group';
   readonly containerName: string | null;
   readonly contentText: string | null;
   readonly candidateLinks: readonly string[];
+  readonly timestampText?: string | null;
   readonly messageElementCount: number;
   readonly isPlaceholder: boolean;
   readonly isVirtualizedBoundary: boolean;
@@ -166,6 +239,12 @@ export const parseFacebookDomCandidate = (
     };
   }
 
+  const refNowMs = Date.parse(input.collectedAt);
+  const parsedPublishedAt = parseFacebookTimestamp(
+    input.timestampText ?? null,
+    Number.isFinite(refNowMs) ? refNowMs : Date.now(),
+  );
+
   const record = normalizeFacebookPost(
     {
       externalPostId: identity.postId,
@@ -173,7 +252,7 @@ export const parseFacebookDomCandidate = (
       containerType: input.containerType,
       containerName: input.containerName,
       content,
-      publishedAt: null,
+      publishedAt: parsedPublishedAt,
       updatedAt: null,
       permalink: identity.permalink,
       reactionCount: null,
@@ -204,7 +283,7 @@ export const parseFacebookDomCandidate = (
       metadata: {
         ...record.metadata,
         virtualizedBoundary: input.isVirtualizedBoundary,
-        timestampVerified: false,
+        timestampVerified: parsedPublishedAt !== null,
       },
     },
   };
@@ -275,6 +354,12 @@ export const parseFacebookDomComment = (
     sourceUrl: null,
   });
 
+  const refNowMs = Date.parse(input.collectedAt);
+  const parsedPublishedAt = parseFacebookTimestamp(
+    input.ariaLabel ?? input.contentText,
+    Number.isFinite(refNowMs) ? refNowMs : Date.now(),
+  );
+
   return socialRecordSchema.parse({
     id: stableId,
     schemaVersion: SOCIAL_RECORD_SCHEMA_VERSION,
@@ -286,7 +371,7 @@ export const parseFacebookDomComment = (
     content,
     parentId,
     rootId: parentPostId ?? rootCommentId ?? externalId,
-    publishedAt: null,
+    publishedAt: parsedPublishedAt,
     updatedAt: null,
     collectedAt: input.collectedAt,
     sourceUrl: cleanPostUrl,
@@ -298,7 +383,7 @@ export const parseFacebookDomComment = (
       rootCommentId,
       replyCommentId,
       ariaLabel: input.ariaLabel?.trim() || null,
-      timestampVerified: false,
+      timestampVerified: parsedPublishedAt !== null,
       isMock: false,
     },
   });

@@ -99,3 +99,11 @@ export {
   type TelegramStatusData,
   type TelegramTestConnectionData,
 } from './telegram-messages';
+export {
+  facebookConfigPersistedSchema,
+  facebookRuntimeMessageSchema,
+  facebookStatusDataSchema,
+  type FacebookConfigPersisted,
+  type FacebookRuntimeMessage,
+  type FacebookStatusData,
+} from './facebook-messages';

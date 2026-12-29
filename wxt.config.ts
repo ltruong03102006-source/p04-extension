@@ -21,6 +21,7 @@ export default defineConfig({
       'https://api.telegram.org/*',
       'https://web.telegram.org/*',
       'https://t.me/*',
+      'https://www.facebook.com/*',
     ],
   },
   vite: () => ({

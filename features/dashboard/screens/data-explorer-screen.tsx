@@ -376,6 +376,7 @@ export const DataExplorerScreen = () => {
             <option value="fireant">FireAnt</option>
             <option value="24hmoney">24HMoney</option>
             <option value="telegram">Telegram</option>
+            <option value="facebook">Facebook</option>
           </select>
 
           <select

@@ -35,6 +35,7 @@ import {
   BoundedSocialEventIngestor,
 } from '@/collectors/social';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
+import { createFacebookMessageHandler } from '@/infrastructure/browser/facebook-handlers';
 import { createTelegramMessageHandler } from '@/infrastructure/browser/telegram-handlers';
 import { socialDomEventMessageSchema } from '@/infrastructure/messaging';
 import {
@@ -180,6 +181,13 @@ export default defineBackground(() => {
     recordRepository,
     ensureDatabaseReady: () => initializeDatabase(database),
   });
+  const routeFacebookMessage = createFacebookMessageHandler({
+    extensionId: browser.runtime.id,
+    targetRegistry: socialTargetRegistry,
+    settingsRepository,
+    recordRepository,
+    ensureDatabaseReady: () => initializeDatabase(database),
+  });
 
   browser.runtime.onInstalled.addListener(() => {
     void initializeDatabase(database).then(() => lifecycle.handleStartup());
@@ -216,33 +224,52 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const parsedSocial = socialDomEventMessageSchema.safeParse(message);
     if (parsedSocial.success) {
+      const { source, containerId, events } = parsedSocial.data.payload;
       const fromTelegramTab =
+        source === 'telegram' &&
+        containerId.startsWith('-') &&
         sender.id === browser.runtime.id &&
         typeof sender.url === 'string' &&
         sender.url.startsWith('https://web.telegram.org/');
-      if (!fromTelegramTab) {
-        sendResponse({ ok: false, error: { code: 'UNAUTHORIZED_SENDER' } });
-        return false;
-      }
-      const { source, containerId, events } = parsedSocial.data.payload;
-      if (source === 'telegram' && containerId.startsWith('-')) {
+      const fromFacebookTab =
+        source === 'facebook' &&
+        sender.id === browser.runtime.id &&
+        typeof sender.url === 'string' &&
+        sender.url.startsWith('https://www.facebook.com/');
+
+      if (fromTelegramTab || fromFacebookTab) {
         void initializeDatabase(database)
           .then(() => {
-            socialTargetRegistry.register({
-              source: 'telegram',
-              containerId,
-              containerType: containerId.startsWith('-100')
-                ? 'channel'
-                : 'group',
-              displayName: events[0]?.containerName ?? containerId,
-              enabled: true,
-              preferredMethod: 'dom',
-              permissionStatus: 'authorized',
-              collectionStatus: 'collecting',
-            });
+            if (fromTelegramTab) {
+              socialTargetRegistry.register({
+                source: 'telegram',
+                containerId,
+                containerType: containerId.startsWith('-100')
+                  ? 'channel'
+                  : 'group',
+                displayName: events[0]?.containerName ?? containerId,
+                enabled: true,
+                preferredMethod: 'dom',
+                permissionStatus: 'authorized',
+                collectionStatus: 'collecting',
+              });
+            } else {
+              socialTargetRegistry.register({
+                source: 'facebook',
+                containerId,
+                containerType: sender.url?.includes('/groups/')
+                  ? 'group'
+                  : 'page',
+                displayName: events[0]?.containerName ?? containerId,
+                enabled: true,
+                preferredMethod: 'dom',
+                permissionStatus: 'authorized',
+                collectionStatus: 'collecting',
+              });
+            }
             return socialIngestor.ingest(
               events,
-              'telegram',
+              source,
               'dom',
               new Date().toISOString(),
             );
@@ -269,21 +296,31 @@ export default defineBackground(() => {
       return false;
     }
 
-    void routeTelegramMessage(message, {
+    void routeFacebookMessage(message, {
       id: sender.id,
       url: sender.url,
       tab: sender.tab ? { id: sender.tab.id } : undefined,
-    }).then((telegramResponse) => {
-      if (telegramResponse !== null) {
-        sendResponse(telegramResponse);
+    }).then((facebookResponse) => {
+      if (facebookResponse !== null) {
+        sendResponse(facebookResponse);
         return;
       }
-      void routeMessage(message, {
+      void routeTelegramMessage(message, {
         id: sender.id,
         url: sender.url,
         tab: sender.tab ? { id: sender.tab.id } : undefined,
-      }).then((response) => {
-        sendResponse(response);
+      }).then((telegramResponse) => {
+        if (telegramResponse !== null) {
+          sendResponse(telegramResponse);
+          return;
+        }
+        void routeMessage(message, {
+          id: sender.id,
+          url: sender.url,
+          tab: sender.tab ? { id: sender.tab.id } : undefined,
+        }).then((response) => {
+          sendResponse(response);
+        });
       });
     });
     return true;

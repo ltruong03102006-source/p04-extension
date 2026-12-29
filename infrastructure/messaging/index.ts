@@ -76,3 +76,10 @@ export {
   type StorageStatusData,
   type SystemStatusData,
 } from './messages';
+export {
+  SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE,
+  socialDomEventAckSchema,
+  socialDomEventMessageSchema,
+  type SocialDomEventAck,
+  type SocialDomEventMessage,
+} from './social-events';

@@ -4,6 +4,7 @@ export const contentTypeSchema = z.enum([
   'news',
   'post',
   'comment',
+  'message',
   'announcement',
   'video',
   'market_data',

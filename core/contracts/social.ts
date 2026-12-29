@@ -137,8 +137,10 @@ export const buildSocialStableKey = (input: SocialIdentityInput): string => {
 
 export const toFinancialRecordFromSocial = (
   record: SocialRecord,
-): FinancialRecord =>
-  financialRecordSchema.parse({
+): FinancialRecord => {
+  const isSpaFragmentUrl =
+    record.sourceUrl !== null && record.sourceUrl.includes('#');
+  return financialRecordSchema.parse({
     schemaVersion: RECORD_SCHEMA_VERSION,
     id: record.id,
     sourceId: record.source,
@@ -146,7 +148,7 @@ export const toFinancialRecordFromSocial = (
     type: record.type,
     title: record.containerName,
     content: record.content,
-    canonicalUrl: record.sourceUrl,
+    canonicalUrl: isSpaFragmentUrl ? null : record.sourceUrl,
     author: null,
     parentId: record.parentId,
     publishedAt: record.publishedAt,
@@ -157,6 +159,7 @@ export const toFinancialRecordFromSocial = (
     version: 1,
     metadata: {
       ...record.metadata,
+      sourceUrl: record.sourceUrl,
       containerId: record.containerId,
       containerName: record.containerName,
       rootId: record.rootId,
@@ -165,3 +168,4 @@ export const toFinancialRecordFromSocial = (
       socialSchemaVersion: record.schemaVersion,
     },
   });
+};

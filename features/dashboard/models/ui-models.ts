@@ -34,6 +34,13 @@ export const SOURCE_PRESENTATIONS: Record<string, SourcePresentation> = {
     accent: '#16a34a',
     description: 'Tin tức chứng khoán, tài chính và kinh doanh công khai.',
   },
+  telegram: {
+    id: 'telegram',
+    label: 'Telegram',
+    shortLabel: 'TG',
+    accent: '#0284c7',
+    description: 'Tin nhắn và bài đăng từ kênh/nhóm Telegram Web A.',
+  },
   mock: {
     id: 'mock',
     label: 'Mock (Thử nghiệm)',

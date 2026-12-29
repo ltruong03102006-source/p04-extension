@@ -21,6 +21,7 @@ import {
   ErrorBanner,
   StatusPill,
 } from '../components/ui-primitives';
+import { TelegramSourcePanel } from '../components/telegram-source-panel';
 
 export const SourcesScreen = ({
   snapshot,
@@ -290,6 +291,9 @@ export const SourcesScreen = ({
           </section>
         );
       })}
+
+      <h2 className="card-title">Mạng xã hội</h2>
+      <TelegramSourcePanel />
     </>
   );
 };

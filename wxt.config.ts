@@ -18,6 +18,9 @@ export default defineConfig({
       'https://api.24hmoney.vn/*',
       'https://enterprise.24hmoney.vn/*',
       'https://api-common-t19.24hmoney.vn/*',
+      'https://api.telegram.org/*',
+      'https://web.telegram.org/*',
+      'https://t.me/*',
     ],
   },
   vite: () => ({

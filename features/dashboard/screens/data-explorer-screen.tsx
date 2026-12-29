@@ -66,6 +66,7 @@ export const DataExplorerScreen = () => {
       nextType === 'news' ||
       nextType === 'post' ||
       nextType === 'comment' ||
+      nextType === 'message' ||
       nextType === 'market_data'
         ? nextType
         : undefined;
@@ -374,6 +375,7 @@ export const DataExplorerScreen = () => {
             <option value="cafef">CafeF</option>
             <option value="fireant">FireAnt</option>
             <option value="24hmoney">24HMoney</option>
+            <option value="telegram">Telegram</option>
           </select>
 
           <select
@@ -390,6 +392,7 @@ export const DataExplorerScreen = () => {
             <option value="news">Tin tức</option>
             <option value="post">Bài viết</option>
             <option value="comment">Bình luận</option>
+            <option value="message">Tin nhắn</option>
             <option value="market_data">Thị trường</option>
           </select>
 

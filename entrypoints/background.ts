@@ -19,10 +19,24 @@ import { CollectionScheduler } from '@/collectors/scheduler';
 import { SourceWorker } from '@/collectors/workers';
 import { DeliveryDispatcher } from '@/delivery/dispatcher';
 import { FileExportSink } from '@/delivery/sinks';
-import { ChromeSessionCredentialStore } from '@/infrastructure/auth';
+import {
+  TelegramBotClient,
+  TelegramPublicSourceAdapter,
+  TelegramSourceAdapter,
+} from '@/collectors/adapters/telegram';
+import {
+  ChromeSessionCredentialStore,
+  TelegramSessionTokenStore,
+} from '@/infrastructure/auth';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
 import { ChromeFileDownloader } from '@/infrastructure/delivery';
+import {
+  AuthorizedSocialTargetRegistry,
+  BoundedSocialEventIngestor,
+} from '@/collectors/social';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
+import { createTelegramMessageHandler } from '@/infrastructure/browser/telegram-handlers';
+import { socialDomEventMessageSchema } from '@/infrastructure/messaging';
 import {
   COLLECTION_ALARM_NAME,
   ChromeAlarmScheduler,
@@ -56,6 +70,7 @@ export default defineBackground(() => {
   registry.register(new CafefSourceAdapter({ seedSymbols: ['MWG'] }));
   registry.register(new FireantSourceAdapter({ authProvider: fireAntAuth }));
   registry.register(new Money24hSourceAdapter());
+  registry.register(new TelegramPublicSourceAdapter());
 
   const database = new FinancialCollectorDatabase(DATABASE_NAME);
   const hashService = new WebCryptoHashService();
@@ -140,6 +155,32 @@ export default defineBackground(() => {
     fireAntAuth,
   });
 
+  const socialTargetRegistry = new AuthorizedSocialTargetRegistry();
+  const socialIngestor = new BoundedSocialEventIngestor({
+    targetRegistry: socialTargetRegistry,
+    persistence: persistenceService,
+  });
+  const telegramTokenStore = new TelegramSessionTokenStore();
+  const telegramClient = new TelegramBotClient({
+    tokenProvider: telegramTokenStore,
+  });
+  const telegramAdapter = new TelegramSourceAdapter({
+    client: telegramClient,
+    targetRegistry: socialTargetRegistry,
+    ingestor: socialIngestor,
+    checkpointRepository,
+  });
+  const routeTelegramMessage = createTelegramMessageHandler({
+    extensionId: browser.runtime.id,
+    tokenStore: telegramTokenStore,
+    client: telegramClient,
+    adapter: telegramAdapter,
+    targetRegistry: socialTargetRegistry,
+    settingsRepository,
+    recordRepository,
+    ensureDatabaseReady: () => initializeDatabase(database),
+  });
+
   browser.runtime.onInstalled.addListener(() => {
     void initializeDatabase(database).then(() => lifecycle.handleStartup());
   });
@@ -173,12 +214,77 @@ export default defineBackground(() => {
   });
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    void routeMessage(message, {
+    const parsedSocial = socialDomEventMessageSchema.safeParse(message);
+    if (parsedSocial.success) {
+      const fromTelegramTab =
+        sender.id === browser.runtime.id &&
+        typeof sender.url === 'string' &&
+        sender.url.startsWith('https://web.telegram.org/');
+      if (!fromTelegramTab) {
+        sendResponse({ ok: false, error: { code: 'UNAUTHORIZED_SENDER' } });
+        return false;
+      }
+      const { source, containerId, events } = parsedSocial.data.payload;
+      if (source === 'telegram' && containerId.startsWith('-')) {
+        void initializeDatabase(database)
+          .then(() => {
+            socialTargetRegistry.register({
+              source: 'telegram',
+              containerId,
+              containerType: containerId.startsWith('-100')
+                ? 'channel'
+                : 'group',
+              displayName: events[0]?.containerName ?? containerId,
+              enabled: true,
+              preferredMethod: 'dom',
+              permissionStatus: 'authorized',
+              collectionStatus: 'collecting',
+            });
+            return socialIngestor.ingest(
+              events,
+              'telegram',
+              'dom',
+              new Date().toISOString(),
+            );
+          })
+          .then((result) => {
+            sendResponse({
+              ok: true,
+              data: {
+                acceptedCount: result.acceptedCount,
+                rejectedCount: result.rejectedCount,
+                duplicateCount: result.duplicateCount,
+                insertedCount: result.insertedCount,
+                updatedCount: result.updatedCount,
+                unchangedCount: result.unchangedCount,
+              },
+            });
+          })
+          .catch(() => {
+            sendResponse({ ok: false, error: { code: 'INGEST_FAILED' } });
+          });
+        return true;
+      }
+      sendResponse({ ok: false, error: { code: 'TARGET_NOT_SUPPORTED' } });
+      return false;
+    }
+
+    void routeTelegramMessage(message, {
       id: sender.id,
       url: sender.url,
       tab: sender.tab ? { id: sender.tab.id } : undefined,
-    }).then((response) => {
-      sendResponse(response);
+    }).then((telegramResponse) => {
+      if (telegramResponse !== null) {
+        sendResponse(telegramResponse);
+        return;
+      }
+      void routeMessage(message, {
+        id: sender.id,
+        url: sender.url,
+        tab: sender.tab ? { id: sender.tab.id } : undefined,
+      }).then((response) => {
+        sendResponse(response);
+      });
     });
     return true;
   });

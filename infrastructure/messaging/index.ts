@@ -83,3 +83,19 @@ export {
   type SocialDomEventAck,
   type SocialDomEventMessage,
 } from './social-events';
+export {
+  telegramApiConnectionStateSchema,
+  telegramConfigPersistedSchema,
+  telegramMethodPreferenceSchema,
+  telegramRunResultDataSchema,
+  telegramRuntimeMessageSchema,
+  telegramStatusDataSchema,
+  telegramTestConnectionDataSchema,
+  type TelegramApiConnectionState,
+  type TelegramConfigPersisted,
+  type TelegramMethodPreference,
+  type TelegramRunResultData,
+  type TelegramRuntimeMessage,
+  type TelegramStatusData,
+  type TelegramTestConnectionData,
+} from './telegram-messages';

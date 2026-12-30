@@ -79,15 +79,19 @@ export class ZaloProductionController {
   }
 
   switchConversation(nextGroupId: string | null): ZaloActivationResult {
+    if (this.state === 'disabled') return this.getState();
     this.generation += 1;
-    if (!nextGroupId || nextGroupId.trim().length === 0) {
-      this.activeGroupId = null;
-      this.state = 'waiting_for_authorized_group';
+    const normalizedGroupId = nextGroupId?.trim() || null;
+    if (
+      this.state === 'collecting' &&
+      normalizedGroupId !== null &&
+      normalizedGroupId === this.activeGroupId
+    ) {
       return this.getState();
     }
-    if (this.state === 'collecting') {
-      this.activeGroupId = nextGroupId.trim();
-    }
+    this.activeGroupId = null;
+    this.state = 'waiting_for_authorized_group';
+    this.blockedReasons = ['New conversation requires its own identity verification and authorization.'];
     return this.getState();
   }
 

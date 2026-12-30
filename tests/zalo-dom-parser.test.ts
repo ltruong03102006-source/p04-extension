@@ -57,6 +57,8 @@ describe('scanZaloMessageView', () => {
     expect(result.activeConversationSelected).toBe(false);
     expect(result.persistenceAllowed).toBe(false);
     expect(result.isGroupVerified).toBe(false);
+    expect(result.conversationType).toBe('unknown');
+    expect(result.diagnosticReason).toBe('ZALO_GROUP_IDENTITY_UNVERIFIED');
     expect(result.candidates).toEqual([]);
   });
 

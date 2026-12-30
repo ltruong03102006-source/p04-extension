@@ -82,10 +82,8 @@ export const createZaloVerificationSnapshot = (input: {
   readonly capturedAt: string;
   readonly scenario: ZaloVerificationScenario;
 }): ZaloVerificationSnapshot => {
-  const bounded = input.messageFingerprints
-    .map((id) => id.trim())
-    .filter((id) => id.length > 0)
-    .slice(0, 100);
+  const observed = input.messageFingerprints.slice(0, 100).map((id) => id.trim());
+  const bounded = observed.filter((id) => id.length > 0);
   const uniqueSet = new Set(bounded);
   const duplicateMessageCount = bounded.length - uniqueSet.size;
   const hasConversation =
@@ -100,7 +98,7 @@ export const createZaloVerificationSnapshot = (input: {
     messageFingerprints: [...uniqueSet],
     uniqueMessageCount: uniqueSet.size,
     duplicateMessageCount,
-    missingIdCount: Math.max(0, input.missingIdCount),
+    missingIdCount: Math.max(0, input.missingIdCount, observed.length - bounded.length),
     capturedAt: input.capturedAt,
     scenario: input.scenario,
     status: hasConversation ? 'RUNNING' : 'INCONCLUSIVE',
@@ -136,7 +134,24 @@ export const compareZaloMessageIdentities = (
   baseline: ZaloVerificationSnapshot,
   current: ZaloVerificationSnapshot,
 ): ZaloIdentityComparisonResult => {
+  const conversation = compareZaloGroupIdentity(baseline, current);
+  if (conversation.status !== 'PASSED') {
+    return {
+      status: conversation.status,
+      reason: 'Message identities cannot be compared across unverified or different conversations.',
+      overlapCount: 0,
+    };
+  }
+  if (baseline.duplicateMessageCount > 0 || current.duplicateMessageCount > 0) {
+    return {
+      status: 'FAILED',
+      reason: 'Duplicate message fingerprints prevent identity verification.',
+      overlapCount: 0,
+    };
+  }
   if (
+    baseline.missingIdCount > 0 ||
+    current.missingIdCount > 0 ||
     baseline.messageFingerprints.length === 0 ||
     current.messageFingerprints.length === 0
   ) {
@@ -186,6 +201,9 @@ export const evaluateZaloProductionReadiness = (
   }
   if (input.conversationSwitchingStatus !== 'PASSED') {
     blockedReasons.push('Conversation switching verification is not PASSED.');
+  }
+  if (input.timestampStatus === 'FAILED' || input.timestampStatus === 'BLOCKED') {
+    blockedReasons.push('Timestamp verification failed or is blocked.');
   }
   if (!input.hasAuthorizedGroupConfig) {
     blockedReasons.push('No authorized group target is configured.');

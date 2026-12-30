@@ -1,8 +1,4 @@
-import {
-  ZALO_SOURCE_ID,
-  normalizeZaloGroupMessage,
-  type ZaloSelectorConfig,
-} from './zalo-parser';
+import type { ZaloSelectorConfig } from './zalo-parser';
 import type { SocialRecord } from '@/core/contracts';
 
 export const ZALO_VERIFIED_SELECTORS: ZaloSelectorConfig = {
@@ -51,6 +47,8 @@ export interface ZaloDomMessageCandidate {
 
 export interface ZaloDomScanResult {
   readonly activeConversationSelected: boolean;
+  readonly conversationType: 'group' | 'private' | 'unknown';
+  readonly diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED';
   readonly groupId: string | null;
   readonly groupName: string | null;
   readonly isGroupVerified: false;
@@ -104,7 +102,7 @@ const extractSendTime = (container: ZaloDomElementLike): string | null => {
     return null;
   }
   const value = timeNode.textContent?.trim() ?? '';
-  return /^\d{1,2}:\d{2}$/.test(value) ? value : null;
+  return /^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value) ? value : null;
 };
 
 export const resolveActiveZaloConversation = (
@@ -144,6 +142,8 @@ export const scanZaloMessageView = (
   if (!messageView) {
     return {
       activeConversationSelected: conversation.activeConversationSelected,
+      conversationType: 'unknown',
+      diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED',
       groupId: conversation.conversationId,
       groupName: null,
       isGroupVerified: false,
@@ -206,6 +206,8 @@ export const scanZaloMessageView = (
 
   return {
     activeConversationSelected: conversation.activeConversationSelected,
+    conversationType: 'unknown',
+    diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED',
     groupId: conversation.conversationId,
     groupName: null,
     isGroupVerified: false,
@@ -217,29 +219,8 @@ export const scanZaloMessageView = (
 };
 
 export const normalizeZaloDomCandidate = (
-  candidate: ZaloDomMessageCandidate,
-  groupId: string | null,
-  groupName: string | null,
-  collectedAt: string,
-): SocialRecord | null => {
-  if (!groupId || candidate.identityConfidence !== 'unverified') {
-    return null;
-  }
-  return normalizeZaloGroupMessage(
-    {
-      externalMessageId: candidate.externalMessageId,
-      groupId,
-      groupName,
-      content: candidate.content,
-      publishedAt: candidate.publishedAt,
-      updatedAt: null,
-      replyToMessageId: null,
-      sharedLinks: [],
-      hasMedia: false,
-    },
-    {
-      collectedAt,
-      selectorProfile: `${ZALO_SOURCE_ID}-web-v2`,
-    },
-  );
-};
+  _candidate: ZaloDomMessageCandidate,
+  _groupId: string | null,
+  _groupName: string | null,
+  _collectedAt: string,
+): SocialRecord | null => null;

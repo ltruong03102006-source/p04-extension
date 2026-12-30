@@ -310,6 +310,10 @@ export default defineBackground(() => {
     const parsedSocial = socialDomEventMessageSchema.safeParse(message);
     if (parsedSocial.success) {
       const payload = parsedSocial.data.payload;
+      if (payload.source === 'zalo') {
+        sendResponse({ ok: false, error: { code: 'ZALO_GROUP_IDENTITY_UNVERIFIED' } });
+        return false;
+      }
       const verifiedScope = verifySocialDomScope(payload, sender, browser.runtime.id);
 
       if (verifiedScope) {

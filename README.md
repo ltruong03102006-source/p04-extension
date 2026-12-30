@@ -324,3 +324,9 @@ Phase 10 — Dashboard & Data Explorer
 Phase 11 — Testing & Production Hardening
 Future   — Backend Integration
 ```
+
+## Zalo production verification (blocked)
+
+Zalo DOM is diagnostic-only. A configured target or an `anim-data-id` prefix is not proof of group identity. The runtime does not normalize or persist diagnostic candidates.
+
+Before enabling production, use a user-authorized test group containing synthetic messages and verify these independently: a reliable group/private conversation marker; stable group ID and distinct message IDs across rerender, switching away and back, reload and reopen; no cross-group overlap acceptance, duplicate IDs or missing IDs; correct message date and time association (otherwise retain null). Verify the configured target and browser permission before activation, then verify revocation and outbox isolation. Do not collect private conversation content or remove the production guards to perform the diagnostic.

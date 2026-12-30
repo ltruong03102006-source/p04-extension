@@ -53,7 +53,7 @@ export const SOURCE_PRESENTATIONS: Record<string, SourcePresentation> = {
     label: 'Zalo',
     shortLabel: 'ZL',
     accent: '#0068ff',
-    description: 'Tin nhắn thời gian thực từ nhóm Zalo Web được phép theo dõi.',
+    description: 'Zalo Web đang chờ xác minh nhóm và định danh tin nhắn trước khi lưu dữ liệu.',
   },
   mock: {
     id: 'mock',

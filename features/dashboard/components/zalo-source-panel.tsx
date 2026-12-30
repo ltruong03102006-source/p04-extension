@@ -49,7 +49,7 @@ export const ZaloSourcePanel = () => {
     setStatus(res.data);
     setTargetId('');
     setTargetName('');
-    setInfoText('Đã thêm nhóm và bật theo dõi.');
+    setInfoText('Đã thêm nhóm vào danh sách cấu hình, chờ xác minh danh tính trước khi thu thập.');
   };
 
   const handleRemoveTarget = async (containerId: string): Promise<void> => {
@@ -83,13 +83,13 @@ export const ZaloSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status="ready" />
+        <StatusPill status={status?.enabled === false ? "disabled" : "waiting"} />
       </div>
 
       <dl className="kv-grid">
         <div className="kv-item">
           <dt>DOM Parser</dt>
-          <dd>Đã xác minh (anim-data-id)</dd>
+          <dd>Chưa xác minh danh tính nhóm và tin nhắn</dd>
         </div>
         <div className="kv-item">
           <dt>Official OA API</dt>
@@ -101,6 +101,7 @@ export const ZaloSourcePanel = () => {
         </div>
       </dl>
 
+      <p className="row-sub">Chế độ chẩn đoán: chưa lưu tin nhắn Zalo vào cơ sở dữ liệu.</p>
       {error && <ErrorBanner code={error.code} message={error.message} />}
       {infoText && <p className="row-sub">{infoText}</p>}
 

@@ -2,7 +2,7 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { browser } from 'wxt/browser';
 import {
   ZALO_SOURCE_ID,
-  normalizeZaloGroupMessage,
+  normalizeZaloDomCandidate,
   scanZaloMessageView,
   type ZaloDomElementLike,
   type ZaloDomRootLike,
@@ -52,11 +52,15 @@ export default defineContentScript({
         return;
       }
       const scan = scanZaloMessageView(wrapRoot(document), MAX_BATCH_SIZE);
-      if (!scan.isGroupVerified || !scan.persistenceAllowed) {
+      if (
+        scan.conversationType !== 'group' ||
+        !scan.isGroupVerified ||
+        !scan.persistenceAllowed
+      ) {
         return;
       }
       const groupId = scan.groupId;
-      if (!groupId || !groupId.startsWith('g')) {
+      if (!groupId) {
         return;
       }
       if (lastGroupId && lastGroupId !== groupId) {
@@ -71,27 +75,10 @@ export default defineContentScript({
         if (!msgId || seenIds.has(msgId)) {
           continue;
         }
-        const record = normalizeZaloGroupMessage(
-          {
-            externalMessageId: msgId,
-            groupId,
-            groupName: scan.groupName,
-            content: candidate.content,
-            publishedAt: candidate.publishedAt,
-            updatedAt: null,
-            replyToMessageId: null,
-            sharedLinks: [],
-            hasMedia: false,
-          },
-          {
-            collectedAt,
-            selectorProfile: `${ZALO_SOURCE_ID}-web-v2`,
-          },
-        );
+        const record = normalizeZaloDomCandidate(candidate, groupId, scan.groupName, collectedAt);
         if (!record) {
           continue;
         }
-        seenIds.add(msgId);
         events.push(record);
         if (events.length >= MAX_BATCH_SIZE) {
           break;
@@ -103,7 +90,7 @@ export default defineContentScript({
       }
 
       try {
-        await browser.runtime.sendMessage({
+        const ack: unknown = await browser.runtime.sendMessage({
           type: 'social.dom_events',
           payload: {
             source: ZALO_SOURCE_ID,
@@ -113,12 +100,13 @@ export default defineContentScript({
             events,
           },
         });
-      } catch {
-        for (const ev of events) {
-          if (ev.externalId) {
-            seenIds.delete(ev.externalId);
+        if (ack !== null && typeof ack === 'object' && 'ok' in ack && ack.ok === true && lastGroupId === groupId) {
+          for (const event of events) {
+            if (event.externalId !== null) seenIds.add(event.externalId);
           }
         }
+      } catch {
+        return;
       }
     };
 

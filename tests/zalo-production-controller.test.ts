@@ -63,9 +63,13 @@ describe('ZaloProductionController', () => {
     expect(
       controller.isEventGenerationCurrent(started.generation, 'group-a'),
     ).toBe(false);
+    expect(switched.activated).toBe(false);
+    expect(switched.state).toBe('waiting_for_authorized_group');
     expect(
       controller.isEventGenerationCurrent(switched.generation, 'group-b'),
-    ).toBe(true);
+    ).toBe(false);
+    const activated = controller.activate({ enabled: true, groupId: 'group-b', readiness: READY_INPUT });
+    expect(controller.isEventGenerationCurrent(activated.generation, 'group-b')).toBe(true);
 
     const stopped = controller.deactivate();
     expect(stopped.state).toBe('disabled');

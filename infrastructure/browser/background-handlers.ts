@@ -1,4 +1,5 @@
 import { financialRecordSchema } from '@/core/contracts';
+import type { AuditOptions, AuditReport } from '@/audit/audit-contracts';
 import { createStructuredError, createValidationError } from '@/core/errors';
 import type { FireAntAuthProvider } from '@/collectors/adapters/fireant';
 import { buildMockScenarioRecords } from '@/collectors/adapters/mock';
@@ -63,6 +64,7 @@ export type AnyMessageResponse = MessageResponse<
   | ExportOperationData
   | BackfillOutboxData
   | FireAntAuthStatusData
+  | AuditReport
 >;
 
 export interface DeliveryHandlerDependencies {
@@ -86,6 +88,7 @@ export interface MessageRouterDependencies {
   readonly lifecycle?: CollectionLifecycleManager;
   readonly delivery?: DeliveryHandlerDependencies;
   readonly fireAntAuth?: FireAntAuthProvider;
+  readonly audit?: {run(options?:AuditOptions):Promise<AuditReport>};
   readonly now?: () => string;
 }
 
@@ -246,6 +249,12 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
             checkedAt: stats.checkedAt,
           };
           return createSuccessResponse(data);
+        }
+
+        case 'audit.run': {
+          await requirePersistence();
+          if(!deps.audit)return createErrorResponse(createStructuredError({code:'AUDIT_NOT_CONFIGURED',category:'INTERNAL_ERROR',message:'Read-only audit is not configured.',retryable:false}));
+          return createSuccessResponse(await deps.audit.run(message.payload));
         }
 
         case 'records.list': {

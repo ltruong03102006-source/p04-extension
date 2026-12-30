@@ -20,6 +20,7 @@ import {
 } from '../status-store';
 import { toggleTheme, useTheme } from '../components/theme-store';
 import { ErrorBanner, StatusPill } from '../components/ui-primitives';
+import { ExistingDataAuditPanel } from '../components/existing-data-audit-panel';
 
 export const SettingsScreen = ({
   snapshot,
@@ -134,6 +135,8 @@ export const SettingsScreen = ({
           </div>
         </dl>
       </section>
+
+      <ExistingDataAuditPanel />
 
       <section className="surface-card">
         <details className="disclosure">

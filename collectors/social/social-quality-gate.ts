@@ -40,7 +40,7 @@ const UI_LABELS = new Set([
   'like', 'comment', 'share', 'see more', 'reply',
 ]);
 
-const visibleText = (value: string | null): string =>
+export const visibleText = (value: string | null): string =>
   (value ?? '').replace(/[\u200B-\u200F\uFEFF\u2060]/g, '').trim();
 
 const isValidMediaUrl = (value: unknown): boolean => {
@@ -53,7 +53,7 @@ const isValidMediaUrl = (value: unknown): boolean => {
   }
 };
 
-const hasMediaEvidence = (record: SocialRecord): boolean => {
+const hasMediaEvidence = (record: Pick<SocialRecord,'metadata'>): boolean => {
   const imageUrls = record.metadata['imageUrls'];
   if (Array.isArray(imageUrls) && imageUrls.length > 0) {
     return imageUrls.some(isValidMediaUrl);
@@ -61,7 +61,7 @@ const hasMediaEvidence = (record: SocialRecord): boolean => {
   return record.metadata['hasMedia'] === true;
 };
 
-const hasSensitiveKey = (value: unknown): boolean => {
+export const hasSensitiveKey = (value: unknown): boolean => {
   if (Array.isArray(value)) {
     return value.some(hasSensitiveKey);
   }
@@ -72,6 +72,17 @@ const hasSensitiveKey = (value: unknown): boolean => {
     /^(cookie|cookies|authorization|access_?token|session_?token|password|secret|api_?key)$/i.test(key) ||
     hasSensitiveKey(nested),
   );
+};
+
+export const isSocialUiLabel = (content:string|null):boolean => UI_LABELS.has(visibleText(content).toLocaleLowerCase());
+
+export const inspectSocialContent = (record:Pick<SocialRecord,'content'|'metadata'>):SocialQualityReason[] => {
+  const reasons:SocialQualityReason[]=[];
+  if(hasSensitiveKey(record.metadata)) reasons.push('SENSITIVE_METADATA');
+  if(visibleText(record.content).length===0&&!hasMediaEvidence(record)) reasons.push('EMPTY_CONTENT');
+  const role=record.metadata['elementRole'];
+  if((role==='navigation'||role==='button'||role==='status')&&isSocialUiLabel(record.content)) reasons.push('UI_NOISE_DETECTED');
+  return reasons;
 };
 
 export class SocialDataQualityGate {
@@ -99,24 +110,8 @@ export class SocialDataQualityGate {
         reasons.push('IDENTITY_CONFLICT');
         if (decision !== 'rejected') decision = 'quarantined';
       }
-      const content = visibleText(record.content);
-      if (hasSensitiveKey(record.metadata)) {
-        reasons.push('SENSITIVE_METADATA');
-        decision = 'rejected';
-      }
-      if (content.length === 0 && !hasMediaEvidence(record)) {
-        reasons.push('EMPTY_CONTENT');
-        decision = 'rejected';
-      }
-      const role = record.metadata['elementRole'];
-      if (
-        typeof role === 'string' &&
-        (role === 'navigation' || role === 'button' || role === 'status') &&
-        UI_LABELS.has(content.toLocaleLowerCase())
-      ) {
-        reasons.push('UI_NOISE_DETECTED');
-        decision = 'rejected';
-      }
+      const contentProblems=inspectSocialContent(record);
+      if(contentProblems.length>0){reasons.push(...contentProblems);decision='rejected';}
       if (record.parentId !== null) {
         const parentType = record.parentId.split(':')[1] ?? '';
         const prefix = `${record.source}:${parentType}:${record.containerId}:`;

@@ -1,4 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
+import { ExistingDataAuditEngine } from '@/audit/audit-engine';
+import { socialSourceIdSchema } from '@/core/contracts';
 import { browser } from 'wxt/browser';
 import { CafefSourceAdapter } from '@/collectors/adapters/cafef';
 import {
@@ -167,6 +169,7 @@ export default defineBackground(() => {
 
   const routeMessage = createMessageRouter({
     registry,
+    audit:new ExistingDataAuditEngine(database,()=>new Date().toISOString(),[...registry.list().map(adapter=>adapter.id),...socialSourceIdSchema.options]),
     extensionId: browser.runtime.id,
     persistence: {
       databaseName: DATABASE_NAME,

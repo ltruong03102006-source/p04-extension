@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auditOptionsSchema } from '@/audit/audit-contracts';
 import {
   collectionStatusSchema,
   contentTypeSchema,
@@ -55,6 +56,8 @@ export const getStorageStatisticsRequestSchema = z
     type: z.literal('storage.get_statistics'),
   })
   .strict();
+
+export const runExistingDataAuditRequestSchema = z.object({type:z.literal('audit.run'),payload:auditOptionsSchema.optional()}).strict();
 
 export const listRecordsRequestSchema = z
   .object({
@@ -234,6 +237,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   runMockCollectionRequestSchema,
   getStorageStatusRequestSchema,
   getStorageStatisticsRequestSchema,
+  runExistingDataAuditRequestSchema,
   listRecordsRequestSchema,
   getRecordRequestSchema,
   listRecordVersionsRequestSchema,

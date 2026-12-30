@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import { z } from 'zod';
+import { auditReportSchema, type AuditOptions, type AuditReport } from '@/audit/audit-contracts';
 import { createStructuredError, createValidationError } from '@/core/errors';
 import type { ContentType } from '@/core/contracts';
 import {
@@ -92,6 +93,8 @@ export const getStorageStatistics = (): Promise<
     { type: 'storage.get_statistics' },
     storageStatisticsDataSchema,
   );
+
+export const runExistingDataAudit = (options:AuditOptions={}):Promise<MessageResponse<AuditReport>>=>sendTypedMessage({type:'audit.run',payload:options},auditReportSchema);
 
 export const listPersistedRecords = (params?: {
   offset?: number;

@@ -1,12 +1,19 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { browser } from 'wxt/browser';
+import { socialScanRequestedMessageSchema, telegramScopeResponseSchema, type TelegramDomScope } from '@/infrastructure/messaging/social-events';
 import {
   TELEGRAM_WEB_A_VERIFIED_SELECTORS,
+  selectTelegramWebConversationItems,
+  selectTelegramWebMessageBody,
+  readTelegramWebReactions,
+  readTelegramWebTimestamp,
+  selectVerifiedTelegramThreadItems,
   TelegramWebBatchBuffer,
   normalizeTelegramWebItem,
   type TelegramWebChatType,
 } from '@/collectors/adapters/telegram';
 import type { SocialRecord } from '@/core/contracts';
+import { TELEGRAM_DOM_PROVENANCE_VERSION } from '@/core/contracts/telegram-provenance';
 
 const DEBOUNCE_MS = 1_000;
 const MESSAGE_ID_REGEX = /^[1-9]\d*$/;
@@ -66,13 +73,6 @@ const extractCleanText = (node: Element): string => {
     .trim();
 };
 
-const parseTelegramTitleDate = (rawTitle: string | null): string | null => {
-  if (!rawTitle) {
-    return null;
-  }
-  const ms = Date.parse(rawTitle.trim());
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
-};
 
 const parseViewsAndShares = (
   rawTitle: string | null,
@@ -100,6 +100,7 @@ const extractRecordFromItem = (
   threadId: string | null,
   containerName: string | null,
   collectedAt: string,
+  scope: TelegramDomScope,
 ): SocialRecord | null => {
   if (item.classList.contains(TELEGRAM_WEB_A_VERIFIED_SELECTORS.actionMessage)) {
     return null;
@@ -107,38 +108,18 @@ const extractRecordFromItem = (
   const messageId = item
     .getAttribute(TELEGRAM_WEB_A_VERIFIED_SELECTORS.messageIdAttribute)
     ?.trim();
-  if (!messageId || !MESSAGE_ID_REGEX.test(messageId)) {
+  if (!messageId || !MESSAGE_ID_REGEX.test(messageId) || item.id !== 'message-'+messageId) {
     return null;
   }
 
-  const textNode =
-    item.querySelector(TELEGRAM_WEB_A_VERIFIED_SELECTORS.text) ??
-    item.querySelector('.text-content') ??
-    item.querySelector('.content-inner');
-  let content = '';
-  if (textNode) {
-    if (
-      textNode.classList.contains('text-content') ||
-      textNode.classList.contains('content-inner')
-    ) {
-      const clone = textNode.cloneNode(true) as Element;
-      clone.querySelector('.MessageMeta')?.remove();
-      clone.querySelector('.Reactions')?.remove();
-      clone.querySelector('.message-title')?.remove();
-      clone.querySelector('.message-action-buttons-container')?.remove();
-      content = extractCleanText(clone);
-    } else {
-      content = extractCleanText(textNode);
-    }
-  }
-  const hasMedia =
-    item.querySelector('img.full-media, img.media-inner, video, .Album, .Photo') !==
-    null;
-  if (content.length === 0 && !hasMedia) {
-    return null;
-  }
+  const body = selectTelegramWebMessageBody(item);
+  if (!body) return null;
+  const textNode = body.text;
+  const content = textNode ? extractCleanText(textNode) : '';
+  const hasMedia = body.hasMedia;
+  if (!content && !hasMedia) return null;
 
-  const timeNode = item.querySelector(TELEGRAM_WEB_A_VERIFIED_SELECTORS.time);
+
   const viewsNode = item.querySelector(TELEGRAM_WEB_A_VERIFIED_SELECTORS.views);
   const signatureNode = item.querySelector(
     TELEGRAM_WEB_A_VERIFIED_SELECTORS.signature,
@@ -147,16 +128,12 @@ const extractRecordFromItem = (
     TELEGRAM_WEB_A_VERIFIED_SELECTORS.commentButton,
   );
 
-  const isChannel =
-    commentButton !== null ||
-    viewsNode !== null;
-  const chatType: TelegramWebChatType = isChannel
+  const chatType: TelegramWebChatType = scope.containerType==='channel'
     ? 'channel'
     : 'supergroup';
 
-  const publishedAt = parseTelegramTitleDate(
-    timeNode?.getAttribute('title') ?? null,
-  );
+  const timestamp = readTelegramWebTimestamp(item,collectedAt);
+  const publishedAt = timestamp.publishedAt;
   const { views, shares } = parseViewsAndShares(
     viewsNode?.getAttribute('title') ?? null,
   );
@@ -166,7 +143,8 @@ const extractRecordFromItem = (
     : Number.NaN;
   const authorSignature = signatureNode?.textContent?.trim() || null;
 
-  const isComment = threadId !== null && messageId !== threadId;
+  if (scope.containerType === 'thread' && (!threadId || messageId === threadId)) return null;
+  const isComment = (scope.containerType==='channel' || scope.containerType==='thread') && threadId !== null && messageId !== threadId;
   const normalized = normalizeTelegramWebItem(
     {
       externalId: messageId,
@@ -188,6 +166,7 @@ const extractRecordFromItem = (
     {
       collectedAt,
       selectorProfile: 'web-a-verified',
+      ...(scope.containerType === 'thread' ? {discussion:scope} : {}),
     },
   );
   if (!normalized) {
@@ -200,7 +179,12 @@ const extractRecordFromItem = (
       ...normalized.metadata,
       viewCount: views,
       shareCount: shares,
-      commentCount: Number.isFinite(commentCount) ? commentCount : null,
+      commentCount: Number.isSafeInteger(commentCount) && commentCount >= 0 ? commentCount : null,
+      reactions: readTelegramWebReactions(item),
+      domListKey: item.closest('.MessageList[data-list-key]')?.getAttribute('data-list-key') ?? null,
+      domElementId: item.id,
+      domBodyVersion: TELEGRAM_DOM_PROVENANCE_VERSION,
+      publishedAtPrecision: timestamp.precision,
       authorSignature,
       elementRole: textNode?.getAttribute('role') ?? null,
     },
@@ -212,25 +196,25 @@ export default defineContentScript({
   runAt: 'document_idle',
   main() {
     const buffer = new TelegramWebBatchBuffer();
-    const sentKeys = new Set<string>();
+    const sentKeys = new Map<string,string>();
+    const fingerprint=(record:SocialRecord)=>JSON.stringify([record.containerName,record.content,record.sourceUrl,record.publishedAt,record.updatedAt,record.metadata['hasMedia']]);
+    let scanInFlight=false;
+    let pendingScan=false;
     let activeConversationKey: string | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let observer: MutationObserver | null = null;
 
-    const getHeaderTitle = (): string | null => {
-      const title = document.title.trim();
-      return title.length > 0 && title !== 'Telegram' ? title : null;
-    };
 
     const flushAndSend = async (
-      pendingIds: readonly string[],
-    ): Promise<void> => {
+      pendingRecords: readonly SocialRecord[],
+      conversationKey:string,
+    ): Promise<boolean> => {
       const payload = buffer.flush(
         window.location.href,
         new Date().toISOString(),
       );
       if (!payload) {
-        return;
+        return false;
       }
       try {
         const ack: unknown = await browser.runtime.sendMessage(payload);
@@ -240,16 +224,22 @@ export default defineContentScript({
           'ok' in ack &&
           (ack as { readonly ok?: unknown }).ok === true
         ) {
-          for (const id of pendingIds) {
-            sentKeys.add(id);
+          if(activeConversationKey===conversationKey){
+            for (const record of pendingRecords) sentKeys.set(record.id,fingerprint(record));
+            while(sentKeys.size>1000){const first=sentKeys.keys().next().value;if(first===undefined)break;sentKeys.delete(first);}
+            return true;
           }
         }
       } catch {
-        return;
+        return false;
       }
+      return false;
     };
 
-    const scanVisibleMessages = (): void => {
+    const scanVisibleMessages = async (allowedContainerIds?: ReadonlySet<string>): Promise<void> => {
+      if(scanInFlight){pendingScan=true;return;}
+      scanInFlight=true;
+      try{
       const conversation = parseConversationFromHash(window.location.hash);
       if (!conversation) {
         buffer.setActiveContainer(null);
@@ -257,21 +247,27 @@ export default defineContentScript({
         return;
       }
       const { peerId, threadId } = conversation;
+
+      const pageUrl=window.location.href;
+      const scope=telegramScopeResponseSchema.safeParse(await browser.runtime.sendMessage({type:'social.telegram_scope',pageUrl}));
+      if(!scope.success||window.location.href!==pageUrl)return;
+      const verifiedScope = scope.data.scope;
+      const expectedScope = verifiedScope.containerType==='thread' ? peerId + '_' + threadId : peerId;
+      if (verifiedScope.containerId!==expectedScope || (allowedContainerIds && !allowedContainerIds.has(expectedScope))) return;
       const conversationKey = threadId ? `${peerId}#${threadId}` : peerId;
       if (activeConversationKey !== conversationKey) {
         activeConversationKey = conversationKey;
-        buffer.setActiveContainer(peerId);
+        buffer.setActiveContainer(verifiedScope.containerId);
         sentKeys.clear();
       }
 
-      const nodes = Array.from(
-        document.querySelectorAll(
-          `${TELEGRAM_WEB_A_VERIFIED_SELECTORS.item}:not(.${TELEGRAM_WEB_A_VERIFIED_SELECTORS.actionMessage})`,
-        ),
-      );
-      const containerName = getHeaderTitle();
+      const nodes = [...(threadId !== null
+        ? selectVerifiedTelegramThreadItems(document,peerId,threadId)
+        : selectTelegramWebConversationItems(document,peerId))].reverse();
+      const containerName = verifiedScope.displayName;
       const collectedAt = new Date().toISOString();
-      const pendingIds: string[] = [];
+      const pendingRecords: SocialRecord[] = [];
+      let hasUnsentItems = false;
 
       for (const node of nodes) {
         const record = extractRecordFromItem(
@@ -280,32 +276,45 @@ export default defineContentScript({
           threadId,
           containerName,
           collectedAt,
+          verifiedScope,
         );
-        if (!record || sentKeys.has(record.id)) {
+        if (!record || sentKeys.get(record.id)===fingerprint(record)) {
           continue;
         }
         const enqueued = buffer.enqueue(record);
         if (enqueued.accepted) {
-          pendingIds.push(record.id);
+          pendingRecords.push(record);
         } else if (enqueued.reason === 'queue_full') {
+          hasUnsentItems = true;
           break;
         }
       }
 
-      if (pendingIds.length > 0) {
-        void flushAndSend(pendingIds);
+      if (pendingRecords.length > 0) {
+        const acknowledged = await flushAndSend(pendingRecords,conversationKey);
+        if (acknowledged && hasUnsentItems && sentKeys.size < 1000 && window.location.href === pageUrl) {
+          pendingScan = true;
+        }
       }
+      }catch{return;}finally{scanInFlight=false;if(pendingScan){pendingScan=false;scheduleScan();}}
     };
 
     const scheduleScan = (): void => {
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-      }
+      if (debounceTimer !== null) return;
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
-        scanVisibleMessages();
+        void scanVisibleMessages();
       }, DEBOUNCE_MS);
     };
+
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      const parsed = socialScanRequestedMessageSchema.safeParse(message);
+      if (!parsed.success || sender.id !== browser.runtime.id || parsed.data.source !== 'telegram') {
+        return false;
+      }
+      void scanVisibleMessages(new Set(parsed.data.containerIds));
+      sendResponse({ok:true});return false;
+    });
 
     const onHashChange = (): void => {
       activeConversationKey = null;
@@ -318,12 +327,20 @@ export default defineContentScript({
       if (!document.body) {
         return;
       }
-      observer = new MutationObserver(() => {
-        scheduleScan();
+      observer = new MutationObserver((mutations) => {
+        const selector='.MessageList[data-list-key], div.message-list-item';
+        if(mutations.some(mutation=>{
+          const target=mutation.target instanceof Element?mutation.target:mutation.target.parentElement;
+          return Boolean(target?.closest(selector)) ||
+            Array.from(mutation.addedNodes).some(node=>node instanceof Element&&(node.matches(selector)||node.querySelector(selector)!==null));
+        }))scheduleScan();
       });
       observer.observe(document.body, {
         childList: true,
         subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [TELEGRAM_WEB_A_VERIFIED_SELECTORS.messageIdAttribute,'data-list-key','id','title','data-cnt'],
       });
       scheduleScan();
     };
@@ -338,11 +355,15 @@ export default defineContentScript({
       buffer.teardown();
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('scroll', scheduleScan, true);
+      window.removeEventListener('focus',scheduleScan);
+      document.removeEventListener('visibilitychange',scheduleScan);
       window.removeEventListener('beforeunload', cleanup);
     };
 
     window.addEventListener('hashchange', onHashChange);
     window.addEventListener('scroll', scheduleScan, true);
+    window.addEventListener('focus',scheduleScan);
+    document.addEventListener('visibilitychange',scheduleScan);
     window.addEventListener('beforeunload', cleanup);
     startObserver();
   },

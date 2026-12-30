@@ -7,7 +7,7 @@ export const zaloStatusDataSchema = z
   .object({
     enabled: z.boolean(),
     officialApiStatus: z.literal('unavailable'),
-    domParserStatus: z.literal('unverified'),
+    domParserStatus: z.literal('available'),
     targets: z.array(authorizedSocialTargetSchema),
     recordCount: z.number().int().nonnegative(),
     verifiedRecordCount: z.number().int().nonnegative().default(0),
@@ -28,8 +28,12 @@ export const zaloConfigPersistedSchema = z
 
 export type ZaloConfigPersisted = z.infer<typeof zaloConfigPersistedSchema>;
 
+export const zaloDiscoveredGroupsSchema=z.object({containerIds:z.array(z.string().regex(/^g\d+$/)).max(100)}).strict();
+export type ZaloDiscoveredGroups=z.infer<typeof zaloDiscoveredGroupsSchema>;
+
 export const zaloRuntimeMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('zalo.get_status') }).strict(),
+  z.object({ type: z.literal('zalo.discover_groups') }).strict(),
   z
     .object({
       type: z.literal('zalo.set_enabled'),

@@ -272,6 +272,21 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
             ...(message.payload?.contentType !== undefined
               ? { type: message.payload.contentType }
               : {}),
+            ...(message.payload?.order !== undefined
+              ? { order: message.payload.order }
+              : {}),
+            ...(message.payload?.verifiedOnly !== undefined
+              ? { verifiedOnly: message.payload.verifiedOnly }
+              : {}),
+            ...(message.payload?.excludeMock !== undefined
+              ? { excludeMock: message.payload.excludeMock }
+              : {}),
+            ...(message.payload?.relatedRoot !== undefined
+              ? { relatedRoot: message.payload.relatedRoot }
+              : {}),
+            ...(message.payload?.containerId !== undefined
+              ? { containerId: message.payload.containerId }
+              : {}),
           });
           const data: ListRecordsData = {
             items: page.items.map(toRecordSnapshot),

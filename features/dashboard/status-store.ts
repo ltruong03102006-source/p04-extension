@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
+import { subscribeDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
 import type { StructuredError } from '@/core/errors';
-import type { AuthorizedSocialTarget, SocialSourceId } from '@/core/contracts';
+import type { SocialSourceId } from '@/core/contracts';
 import { getFacebookStatus } from '@/infrastructure/browser/facebook-client';
 import { getTelegramStatus } from '@/infrastructure/browser/telegram-client';
 import { getZaloStatus } from '@/infrastructure/browser/zalo-client';
@@ -13,6 +14,9 @@ import type {
   StorageStatisticsData,
   StorageStatusData,
   SystemStatusData,
+  FacebookStatusData,
+  TelegramStatusData,
+  ZaloStatusData,
 } from '@/infrastructure/messaging';
 import {
   getCollectionStatus,
@@ -24,6 +28,11 @@ import {
   listCollectionRuns,
   listSources,
 } from '@/infrastructure/browser/runtime-client';
+import {
+  getFacebookSourceStatus,
+  getTelegramSourceStatus,
+  getZaloSourceStatus,
+} from './models/social-source-status';
 
 export interface SocialOverviewSource {
   readonly sourceId:SocialSourceId;
@@ -32,7 +41,11 @@ export interface SocialOverviewSource {
   readonly lastSuccessfulRunAt:string|null;
 }
 
-const hasAuthorizedTarget=(targets:readonly AuthorizedSocialTarget[])=>targets.some((target)=>target.enabled&&target.scopeVerified&&target.permissionStatus==='authorized');
+export interface SocialSourceDetails {
+  readonly facebook: FacebookStatusData | null;
+  readonly telegram: TelegramStatusData | null;
+  readonly zalo: ZaloStatusData | null;
+}
 
 export interface ExtensionSnapshot {
   readonly phase: 'idle' | 'loading' | 'ready' | 'error';
@@ -46,6 +59,7 @@ export interface ExtensionSnapshot {
   readonly fireAntAuth: FireAntAuthStatusData | null;
   readonly error: StructuredError | null;
   readonly socialSources?:readonly SocialOverviewSource[];
+  readonly socialDetails?:SocialSourceDetails;
 }
 
 const initialSnapshot: ExtensionSnapshot = {
@@ -63,6 +77,8 @@ const initialSnapshot: ExtensionSnapshot = {
 
 let snapshot: ExtensionSnapshot = initialSnapshot;
 let inFlight = false;
+let pendingRefresh = false;
+let stopLiveRefresh: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
 const emit = (next: ExtensionSnapshot): void => {
@@ -72,6 +88,7 @@ const emit = (next: ExtensionSnapshot): void => {
 
 export const refreshExtensionState = async (): Promise<void> => {
   if (inFlight) {
+    pendingRefresh = true;
     return;
   }
   inFlight = true;
@@ -117,6 +134,10 @@ export const refreshExtensionState = async (): Promise<void> => {
     : [null, null, null, null, null, null, null];
 
   inFlight = false;
+  if (pendingRefresh) {
+    pendingRefresh = false;
+    queueMicrotask(() => { if (listeners.size > 0) void refreshExtensionState(); });
+  }
 
   if (!statusResponse.ok) {
     emit({
@@ -157,12 +178,18 @@ export const refreshExtensionState = async (): Promise<void> => {
     : null;
 
   const socialSources:SocialOverviewSource[]=[];
-  if(facebookResponse?.ok){const s=facebookResponse.data;socialSources.push({sourceId:'facebook',enabled:s.enabled,status:!s.enabled?'disabled':hasAuthorizedTarget(s.targets)?'waiting':'permission_required',lastSuccessfulRunAt:s.lastSuccessfulAt});}
-  if(telegramResponse?.ok){const s=telegramResponse.data;const active=s.targets.filter((t)=>(s.methodPreference==='hybrid'||t.preferredMethod===s.methodPreference)&&(t.preferredMethod==='dom'||s.hasToken));socialSources.push({sourceId:'telegram',enabled:s.enabled,status:!s.enabled?'disabled':hasAuthorizedTarget(active)?'waiting':'permission_required',lastSuccessfulRunAt:s.lastSuccessfulAt});}
-  if(zaloResponse?.ok){const s=zaloResponse.data;socialSources.push({sourceId:'zalo',enabled:s.enabled,status:s.enabled?'permission_required':'disabled',lastSuccessfulRunAt:null});}
+  const desiredState = engineStatusResponse?.ok ? engineStatusResponse.data.desiredState : null;
+  if(facebookResponse?.ok){const s=facebookResponse.data;socialSources.push({sourceId:'facebook',enabled:s.enabled,status:getFacebookSourceStatus(s,desiredState),lastSuccessfulRunAt:s.lastSuccessfulAt});}
+  if(telegramResponse?.ok){const s=telegramResponse.data;socialSources.push({sourceId:'telegram',enabled:s.enabled,status:getTelegramSourceStatus(s,desiredState),lastSuccessfulRunAt:s.lastSuccessfulAt});}
+  if(zaloResponse?.ok){const s=zaloResponse.data;socialSources.push({sourceId:'zalo',enabled:s.enabled,status:getZaloSourceStatus(s,desiredState),lastSuccessfulRunAt:s.lastSuccessfulAt});}
 
   emit({
     socialSources,
+    socialDetails:{
+      facebook:facebookResponse?.ok ? facebookResponse.data : null,
+      telegram:telegramResponse?.ok ? telegramResponse.data : null,
+      zalo:zaloResponse?.ok ? zaloResponse.data : null,
+    },
     phase: 'ready',
     systemStatus: statusResponse.data,
     sources: sourcesResponse.data.sources,
@@ -182,11 +209,13 @@ export const refreshExtensionState = async (): Promise<void> => {
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
+  if (!stopLiveRefresh) stopLiveRefresh = subscribeDashboardRefresh(() => { void refreshExtensionState(); });
   if (snapshot.phase === 'idle' && !inFlight) {
     void refreshExtensionState();
   }
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) { stopLiveRefresh?.(); stopLiveRefresh = null; }
   };
 };
 

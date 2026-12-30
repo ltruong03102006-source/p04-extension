@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { requestDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
 import { AppHeader, BottomNav } from '@/features/dashboard/components/ui-primitives';
 import type { NavTab } from '@/features/dashboard/models/ui-models';
 import { DataExplorerScreen } from '@/features/dashboard/screens/data-explorer-screen';
@@ -7,7 +8,7 @@ import { OverviewScreen } from '@/features/dashboard/screens/overview-screen';
 import { SettingsScreen } from '@/features/dashboard/screens/settings-screen';
 import { SourcesScreen } from '@/features/dashboard/screens/sources-screen';
 import {
-  refreshExtensionState,
+
   useExtensionSnapshot,
 } from '@/features/dashboard/status-store';
 
@@ -46,7 +47,7 @@ export const App = () => {
         subtitle={header.subtitle}
         isRefreshing={snapshot.phase === 'loading'}
         onRefresh={() => {
-          void refreshExtensionState();
+          requestDashboardRefresh();
         }}
       />
 
@@ -58,7 +59,7 @@ export const App = () => {
           <SourcesScreen snapshot={snapshot} />
         </div>
         <div className="screen" hidden={activeTab !== 'data'}>
-          <DataExplorerScreen />
+          <DataExplorerScreen active={activeTab === 'data'} telegramTargets={snapshot.socialDetails?.telegram?.targets ?? []} />
         </div>
         <div className="screen" hidden={activeTab !== 'export'}>
           <ExportScreen snapshot={snapshot} />

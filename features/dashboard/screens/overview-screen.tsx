@@ -50,7 +50,7 @@ export const OverviewScreen = ({
   const allDisplaySources = [
     ...sources.map((src) => ({
       sourceId: src.sourceId,
-      status: src.enabled ? src.status : 'disabled',
+      status: !src.enabled ? 'disabled' : snapshot.engineStatus && snapshot.engineStatus.desiredState !== 'running' ? 'paused' : src.status,
       count: snapshot.storageStats?.verifiedRecordsBySource[src.sourceId] ?? 0,
     })),
     ...extraStorageSourceIds.map((sourceId) => ({

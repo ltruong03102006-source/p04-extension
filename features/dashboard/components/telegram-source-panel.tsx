@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { requestDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
 import type { StructuredError } from '@/core/errors';
 import {
   getTelegramStatus,
@@ -6,6 +7,7 @@ import {
   removeTelegramToken,
   runTelegramNow,
   saveTelegramToken,
+  setTelegramEnabled,
   setTelegramMethod,
   testTelegramConnection,
   upsertTelegramTarget,
@@ -15,6 +17,7 @@ import type {
   TelegramStatusData,
 } from '@/infrastructure/messaging';
 import { formatDateTime } from '../models/ui-models';
+import { getTelegramSourceStatus } from '../models/social-source-status';
 import { ErrorBanner, StatusPill } from './ui-primitives';
 
 const getApiStateLabel = (state: TelegramStatusData['apiConnectionState']): string => {
@@ -36,8 +39,15 @@ const getApiStateLabel = (state: TelegramStatusData['apiConnectionState']): stri
   return 'Chưa cấu hình';
 };
 
-export const TelegramSourcePanel = () => {
-  const [status, setStatus] = useState<TelegramStatusData | null>(null);
+export const TelegramSourcePanel = ({
+  sourceState,
+  liveStatus,
+}: {
+  readonly liveStatus?: TelegramStatusData | null | undefined;
+  readonly sourceState?: { readonly enabled: boolean; readonly status: string } | undefined;
+}) => {
+  const [localStatus, setStatus] = useState<TelegramStatusData | null>(null);
+  const status = liveStatus ?? localStatus;
   const [panelTab, setPanelTab] = useState<'overview' | 'config'>('overview');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<StructuredError | null>(null);
@@ -48,10 +58,14 @@ export const TelegramSourcePanel = () => {
 
   const [targetName, setTargetName] = useState('');
   const [targetId, setTargetId] = useState('');
-  const [targetType, setTargetType] = useState<'channel' | 'group'>('channel');
+  const [targetType, setTargetType] = useState<'channel' | 'group' | 'thread'>('channel');
+  const [parentContainerId, setParentContainerId] = useState('');
+  const [parentExternalId, setParentExternalId] = useState('');
   const [targetMethod, setTargetMethod] = useState<'official-api' | 'dom' | 'public-preview'>(
     'dom',
   );
+  const configuredEnabled = status?.enabled ?? sourceState?.enabled;
+  const isEnabled = configuredEnabled ?? true;
 
   const refreshStatus = async (): Promise<void> => {
     setBusy(true);
@@ -62,7 +76,7 @@ export const TelegramSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   const handleMethodChange = async (
@@ -76,7 +90,19 @@ export const TelegramSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
+  };
+
+  const handleSetEnabled = async (enabled: boolean): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    const res = await setTelegramEnabled(enabled);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   const handleSaveToken = async (): Promise<void> => {
@@ -93,7 +119,7 @@ export const TelegramSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
     setInfoText(
       'Đã lưu token trong phiên làm việc (chrome.storage.session). Có thể cần nhập lại khi khởi động lại Chrome.',
     );
@@ -109,7 +135,7 @@ export const TelegramSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
     setInfoText('Đã xóa Bot Token khỏi phiên làm việc.');
   };
 
@@ -144,7 +170,7 @@ export const TelegramSourcePanel = () => {
       return;
     }
     setInfoText(
-      `Đã nhận ${res.data.receivedCount} bản ghi · Thêm mới: ${res.data.insertedCount} · Cập nhật: ${res.data.updatedCount} · Lỗi: ${res.data.failedCount}.`,
+      res.data.domScanRequested ? 'Đã yêu cầu quét các tab Telegram được cấp quyền. Làm mới để xem số bản ghi đã lưu.' : `Đã nhận ${res.data.receivedCount} bản ghi · Thêm mới: ${res.data.insertedCount} · Cập nhật: ${res.data.updatedCount} · Lỗi: ${res.data.failedCount}.`,
     );
     await refreshStatus();
   };
@@ -161,16 +187,19 @@ export const TelegramSourcePanel = () => {
       containerType: targetType,
       displayName: targetName.trim(),
       enabled: true,
-      preferredMethod: targetMethod,
+      preferredMethod: targetType === 'thread' ? 'dom' : targetMethod,
+      ...(targetType === 'thread' ? { parentContainerId: parentContainerId.trim(), parentExternalId: parentExternalId.trim() } : {}),
     });
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
     setTargetId('');
     setTargetName('');
+    setParentContainerId('');
+    setParentExternalId('');
     setInfoText(
       'Đã thêm target. Web DOM cần mở đúng nhóm; Bot API và Public Preview chạy theo lịch hoặc thu thập ngay.',
     );
@@ -185,7 +214,7 @@ export const TelegramSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   return (
@@ -207,10 +236,11 @@ export const TelegramSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status="ready" />
+        <StatusPill status={status ? getTelegramSourceStatus(status, sourceState?.status === 'paused' ? 'paused' : null) : sourceState?.status ?? 'not_configured'} />
       </div>
 
       <div className="action-row">
+        <button type="button" className="btn btn-secondary" disabled={busy || configuredEnabled === undefined} onClick={() => { void handleSetEnabled(!isEnabled); }}>{isEnabled ? 'Tắt nguồn' : 'Bật nguồn'}</button>
         <button
           type="button"
           className={`btn ${panelTab === 'overview' ? 'btn-primary' : 'btn-secondary'}`}
@@ -276,7 +306,7 @@ export const TelegramSourcePanel = () => {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || !(status?.hasToken ?? false)}
+              disabled={busy || !status?.enabled || !(status.hasToken || status.targets.some(t=>t.enabled&&t.scopeVerified&&t.permissionStatus==='authorized'&&t.preferredMethod==='dom'&&(status.methodPreference==='dom'||status.methodPreference==='hybrid')))}
               onClick={() => {
                 void handleRunNow();
               }}
@@ -390,7 +420,7 @@ export const TelegramSourcePanel = () => {
             <input
               type="text"
               className="input"
-              placeholder={targetMethod === 'public-preview' ? '@channelusername' : 'Chat ID (-1001234567890)'}
+              placeholder={targetType === 'thread' ? 'Discussion ID (-1001234567890_123)' : targetMethod === 'public-preview' ? '@channelusername' : 'Chat ID (-1001234567890)'}
               value={targetId}
               onChange={(event) => setTargetId(event.target.value)}
             />
@@ -400,16 +430,18 @@ export const TelegramSourcePanel = () => {
                 value={targetType}
                 onChange={(event) =>
                   setTargetType(
-                    event.target.value === 'group' ? 'group' : 'channel',
+                    event.target.value === 'thread' ? 'thread' : event.target.value === 'group' ? 'group' : 'channel',
                   )
                 }
               >
                 <option value="channel">Channel</option>
                 <option value="group">Group</option>
+                <option value="thread">Luồng bình luận (Discussion)</option>
               </select>
               <select
                 className="select"
-                value={targetMethod}
+                value={targetType === 'thread' ? 'dom' : targetMethod}
+                disabled={targetType === 'thread'}
                 onChange={(event) =>
                   setTargetMethod(
                     event.target.value === 'official-api'
@@ -423,13 +455,26 @@ export const TelegramSourcePanel = () => {
                 <option value="public-preview">Public Preview (kênh công khai, xác minh qua Bot)</option>
               </select>
             </div>
+            {targetType === 'thread' && (
+              <div className="field-group">
+                <span className="row-sub">Chỉ thu thập luồng này. Xác nhận ID kênh đã cấp quyền và ID bài viết gốc, không dùng ID bài chuyển tiếp trong nhóm.</span>
+                <select className="select" aria-label="Kênh gốc" value={parentContainerId} onChange={(event) => setParentContainerId(event.target.value)}>
+                  <option value="">Chọn kênh gốc đã cấp quyền</option>
+                  {(status?.targets ?? []).filter((target) => target.containerType === 'channel' && target.enabled && target.scopeVerified && target.permissionStatus === 'authorized' && target.preferredMethod === 'dom').map((target) => (
+                    <option key={target.containerId} value={target.containerId}>{target.displayName}</option>
+                  ))}
+                </select>
+                <input className="input" placeholder="ID bài đăng gốc" value={parentExternalId} onChange={(event) => setParentExternalId(event.target.value)} />
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-primary"
               disabled={
                 busy ||
                 targetId.trim().length === 0 ||
-                targetName.trim().length === 0
+                targetName.trim().length === 0 ||
+                (targetType === 'thread' && (!parentContainerId || !/^[1-9]\d*$/.test(parentExternalId.trim())))
               }
               onClick={() => {
                 void handleAddTarget();

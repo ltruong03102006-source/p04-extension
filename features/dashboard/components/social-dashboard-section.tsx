@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import type { SocialSourceDetails } from '../status-store';
 import { FacebookSourcePanel } from './facebook-source-panel';
 import { TelegramSourcePanel } from './telegram-source-panel';
 import { ZaloSourcePanel } from './zalo-source-panel';
 
 type SocialFilterTab = 'all' | 'telegram' | 'facebook' | 'zalo';
+type SocialSourceState = { readonly sourceId: Exclude<SocialFilterTab, 'all'>; readonly enabled: boolean; readonly status: string };
 
 const SOCIAL_TABS: readonly {
   readonly id: SocialFilterTab;
@@ -17,10 +19,14 @@ const SOCIAL_TABS: readonly {
 
 export interface SocialDashboardSectionProps {
   readonly recordsBySource: Readonly<Record<string, number>>;
+  readonly sourceStates: readonly SocialSourceState[];
+  readonly sourceDetails?: SocialSourceDetails | undefined;
 }
 
 export const SocialDashboardSection = ({
   recordsBySource,
+  sourceStates,
+  sourceDetails,
 }: SocialDashboardSectionProps) => {
   const [activeTab, setActiveTab] = useState<SocialFilterTab>('all');
 
@@ -82,12 +88,12 @@ export const SocialDashboardSection = ({
       </div>
 
       {(activeTab === 'all' || activeTab === 'telegram') && (
-        <TelegramSourcePanel />
+        <TelegramSourcePanel liveStatus={sourceDetails?.telegram} sourceState={sourceStates.find((item) => item.sourceId === 'telegram')} />
       )}
       {(activeTab === 'all' || activeTab === 'facebook') && (
-        <FacebookSourcePanel />
+        <FacebookSourcePanel liveStatus={sourceDetails?.facebook} sourceState={sourceStates.find((item) => item.sourceId === 'facebook')} />
       )}
-      {(activeTab === 'all' || activeTab === 'zalo') && <ZaloSourcePanel />}
+      {(activeTab === 'all' || activeTab === 'zalo') && <ZaloSourcePanel liveStatus={sourceDetails?.zalo} sourceState={sourceStates.find((item) => item.sourceId === 'zalo')} />}
     </section>
   );
 };

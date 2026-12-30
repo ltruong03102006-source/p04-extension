@@ -191,4 +191,9 @@ describe('Architecture verification', () => {
     expect(configSource).toContain('https://enterprise.24hmoney.vn/*');
     expect(configSource).toContain('https://api-common-t19.24hmoney.vn/*');
   });
+
+  it('does not register the mock adapter in the production background', () => {
+    const backgroundSource = readFileSync(join(ROOT, 'entrypoints', 'background.ts'), 'utf8');
+    expect(backgroundSource).not.toContain('new MockSourceAdapter()');
+  });
 });

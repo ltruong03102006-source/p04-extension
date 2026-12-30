@@ -36,6 +36,7 @@ export interface FacebookHandlerDeps {
   readonly recordRepository: FinancialRecordRepository;
   readonly runRepository?: DexieCollectionRunRepository;
   readonly ensureDatabaseReady: () => Promise<void>;
+  readonly requestImmediateCollection?: (containerIds: readonly string[]) => Promise<void>;
 }
 
 export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
@@ -102,7 +103,14 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
         case 'facebook.set_enabled': {
           const config = await loadConfig();
           await saveConfig({ ...config, enabled: message.payload.enabled });
-          return createSuccessResponse(await buildStatus());
+          const status = await buildStatus();
+          if (message.payload.enabled) {
+            const authorizedTargets = status.targets.filter((target) =>
+              target.enabled && target.scopeVerified && target.permissionStatus === 'authorized',
+            );
+            await deps.requestImmediateCollection?.(authorizedTargets.map((target) => target.containerId));
+          }
+          return createSuccessResponse(status);
         }
         case 'facebook.upsert_target': {
           const config = await loadConfig();
@@ -136,6 +144,9 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
               target,
             ],
           });
+          if (config.enabled && target.enabled) {
+            await deps.requestImmediateCollection?.([containerId]);
+          }
           return createSuccessResponse(await buildStatus());
         }
         case 'facebook.remove_target': {

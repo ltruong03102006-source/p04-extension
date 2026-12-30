@@ -6,6 +6,8 @@ import {
   createSuccessResponseSchema,
   errorResponseSchema,
   zaloStatusDataSchema,
+  zaloDiscoveredGroupsSchema,
+  type ZaloDiscoveredGroups,
   type MessageResponse,
   type ZaloRuntimeMessage,
   type ZaloStatusData,
@@ -46,6 +48,9 @@ const sendZaloMessage = async <T>(
     );
   }
 };
+
+export const discoverZaloGroups = (): Promise<MessageResponse<ZaloDiscoveredGroups>> =>
+  sendZaloMessage({type:'zalo.discover_groups'},zaloDiscoveredGroupsSchema);
 
 export const getZaloStatus = (): Promise<MessageResponse<ZaloStatusData>> =>
   sendZaloMessage({ type: 'zalo.get_status' }, zaloStatusDataSchema);

@@ -31,7 +31,7 @@ const cleanText = (node: Element): string => {
 };
 
 const postBoundary = (message: Element): Element | null =>
-  message.closest(ARTICLE) ?? message.closest(`[${FACEBOOK_VIRTUALIZED_ATTR}]`);
+  message.closest(ARTICLE) ?? message.closest(`[${FACEBOOK_VIRTUALIZED_ATTR}]`) ?? message.closest('[role="dialog"]');
 
 const readPost = (
   message: Element,
@@ -112,12 +112,14 @@ export const readFacebookDomEvents = (
   collectedAt: string,
   sentIds: ReadonlySet<string>,
   maxBatchSize: number,
+  alreadyObserved?:(record:SocialRecord)=>boolean,
+  authorizedDisplayName?:string,
 ): readonly SocialRecord[] => {
   const events: SocialRecord[] = [];
   const seen = new Set<string>();
-  const containerName = document.title.trim() || null;
+  const containerName = authorizedDisplayName ?? (document.title.trim() || null);
   const add = (record: SocialRecord | null): void => {
-    if (record && !sentIds.has(record.id) && !seen.has(record.id) && events.length < maxBatchSize) {
+    if (record && !sentIds.has(record.id) && !alreadyObserved?.(record) && !seen.has(record.id) && events.length < maxBatchSize) {
       events.push(record);
       seen.add(record.id);
     }

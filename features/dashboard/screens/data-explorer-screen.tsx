@@ -1,7 +1,12 @@
-import { useState } from 'react';
-import type { ContentType, FinancialRecord } from '@/core/contracts';
-import type { StructuredError } from '@/core/errors';
+import { useRef, useState, useSyncExternalStore } from 'react';
+import { createDataExplorerStore, DATA_PAGE_SIZE } from '../data-explorer-store';
+import { subscribeDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
+import { isVerifiedDeliveryRecord, type AuthorizedSocialTarget, type FinancialRecord } from '@/core/contracts';
+
+import { getRelatedRecordRoot } from '@/core/contracts/record-relations';
+import { getTelegramRecordLinks } from '@/core/contracts/telegram-provenance';
 import {
+  getPersistedRecord,
   listPersistedRecords,
   listRecordVersions,
 } from '@/infrastructure/browser/runtime-client';
@@ -32,21 +37,12 @@ import {
   LoadingSkeleton,
 } from '../components/ui-primitives';
 
-const PAGE_SIZE = 100;
-
-export const DataExplorerScreen = () => {
-  const [records, setRecords] = useState<readonly FinancialRecord[]>([]);
-  const [totalInDb, setTotalInDb] = useState(0);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<StructuredError | null>(null);
-
+export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: boolean; readonly telegramTargets: readonly AuthorizedSocialTarget[]}) => {
+  const [store] = useState(() => createDataExplorerStore({ read:listPersistedRecords, subscribeRefresh:subscribeDashboardRefresh }));
+  const {records,totalInDb,hasLoaded,hasMore,isLoading,error,query} = useSyncExternalStore(active ? store.subscribeActive : store.subscribe,store.getSnapshot,store.getSnapshot);
+  const {sourceId:sourceFilter,contentType:typeFilter,verifiedOnly} = query;
   const [search, setSearch] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('all');
-  const [typeFilter, setTypeFilter] = useState('all');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all');
-
   const [selected, setSelected] = useState<FinancialRecord | null>(null);
   const [versions, setVersions] = useState<readonly RecordVersionItem[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
@@ -54,76 +50,70 @@ export const DataExplorerScreen = () => {
     readonly FinancialRecord[]
   >([]);
 
-  const fetchPage = async (
-    offset: number,
-    append: boolean,
-    nextSource: string = sourceFilter,
-    nextType: string = typeFilter,
-  ): Promise<void> => {
-    setIsLoading(true);
-    setError(null);
-    const contentTypeParam: ContentType | undefined =
-      nextType === 'news' ||
-      nextType === 'post' ||
-      nextType === 'comment' ||
-      nextType === 'message' ||
-      nextType === 'market_data'
-        ? nextType
-        : undefined;
-    const response = await listPersistedRecords({
-      offset,
-      limit: PAGE_SIZE,
-      ...(nextSource !== 'all' ? { sourceId: nextSource } : {}),
-      ...(contentTypeParam !== undefined
-        ? { contentType: contentTypeParam }
-        : {}),
-    });
-    setIsLoading(false);
-    setHasLoaded(true);
-    if (!response.ok) {
-      setError(response.error);
-      return;
-    }
-    setTotalInDb(response.data.total);
-    setHasMore(response.data.hasMore);
-    setRecords((prev) =>
-      append ? [...prev, ...response.data.items] : response.data.items,
-    );
-  };
-
-  const handleOpenDetail = async (record: FinancialRecord): Promise<void> => {
-    setSelected(record);
-    setVersions([]);
-    setRelatedComments(getRelatedArticleComments(record, records));
-    setLoadingVersions(true);
-    const [versionsRes, commentsRes] = await Promise.all([
+  const detailGeneration=useRef(0);
+  const loadDetail=async(record:FinancialRecord):Promise<void>=>{
+    const generation=++detailGeneration.current;
+    const root = getRelatedRecordRoot(record);
+    const fetchRelatedComments = async (): Promise<readonly FinancialRecord[]> => {
+      if (!root) return [];
+      const items: FinancialRecord[] = [];
+      let offset = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const page = await listPersistedRecords({
+          offset, limit: DATA_PAGE_SIZE, sourceId: record.sourceId, contentType: 'comment',
+          relatedRoot: root, verifiedOnly, excludeMock: true, order: 'published_desc',
+        });
+        if (!page.ok) break;
+        items.push(...page.data.items);
+        offset += page.data.items.length;
+        hasMore = page.data.hasMore && page.data.items.length > 0;
+      }
+      return items;
+    };
+    const [versionsRes,comments,latest] = await Promise.all([
       listRecordVersions(record.id),
-      record.type === 'news' && record.externalId
-        ? listPersistedRecords({
-            offset: 0,
-            limit: 100,
-            sourceId: record.sourceId,
-            contentType: 'comment',
-          })
-        : Promise.resolve(null),
+      fetchRelatedComments(),
+      getPersistedRecord(record.id),
     ]);
+    if(generation!==detailGeneration.current) return;
+    if(latest.ok&&latest.data.record) setSelected(latest.data.record);
     setLoadingVersions(false);
     if (versionsRes.ok) {
       setVersions(versionsRes.data.versions);
     }
-    if (commentsRes && commentsRes.ok) {
-      setRelatedComments(
-        getRelatedArticleComments(record, commentsRes.data.items),
-      );
-    }
+    setRelatedComments(getRelatedArticleComments(record, comments));
+  };
+  const handleOpenDetail=async(record:FinancialRecord):Promise<void>=>{
+    setSelected(record);
+    setVersions([]);
+    setRelatedComments([]);
+    setLoadingVersions(true);
+    store.setDetailRefresh(()=>{void loadDetail(record);});
+    await loadDetail(record);
+  };
+  const closeDetail=():void=>{
+    detailGeneration.current++;
+    store.setDetailRefresh(null);
+    setSelected(null);
   };
 
   if (selected) {
     const meta = getSourcePresentation(selected.sourceId);
     const images = getRecordImageUrls(selected);
-    const rootComments = relatedComments.filter(
-      (item) => getCommentSubtype(item) !== 'reply',
-    );
+    const telegramLinks = selected.sourceId === 'telegram' ? getTelegramRecordLinks(selected) : null;
+    const originalUrl = telegramLinks ? telegramLinks.message : selected.canonicalUrl;
+    const engagement = [['Lượt xem',selected.metadata['viewCount']],['Chia sẻ',selected.metadata['shareCount']],['Số bình luận trên bài',selected.metadata['commentCount']]] as const;
+    const rawReactions=selected.metadata['reactions'];
+    const reactions=Array.isArray(rawReactions) ? rawReactions.flatMap((reaction)=>{
+      if (reaction!==null && typeof reaction==='object' && !Array.isArray(reaction) && typeof reaction['label']==='string' && typeof reaction['count']==='number') return [reaction['label']+': '+reaction['count'].toLocaleString('vi-VN')];
+      return [];
+    }) : [];
+    const relatedIds = new Set(relatedComments.map((item) => item.externalId));
+    const rootComments = relatedComments.filter((item) => {
+      const parent = item.metadata['parentCommentExternalId'];
+      return getCommentSubtype(item) !== 'reply' || typeof parent !== 'string' || !relatedIds.has(parent);
+    });
     const replyMap = new Map<string, FinancialRecord[]>();
     for (const item of relatedComments) {
       if (getCommentSubtype(item) === 'reply') {
@@ -140,7 +130,7 @@ export const DataExplorerScreen = () => {
         <button
           type="button"
           className="btn btn-ghost"
-          onClick={() => setSelected(null)}
+          onClick={closeDetail}
         >
           <ChevronLeftIcon />
           <span>Quay lại danh sách</span>
@@ -153,7 +143,8 @@ export const DataExplorerScreen = () => {
           </div>
           <h2 className="card-title">{selected.title ?? 'Không có tiêu đề'}</h2>
           <span className="row-sub">
-            {formatDateTime(selected.publishedAt ?? selected.firstCollectedAt)}
+            {selected.publishedAt ? 'Đăng: ' + formatDateTime(selected.publishedAt) : 'Chưa xác minh thời gian đăng'}
+            {' · Thu thập: ' + formatDateTime(selected.firstCollectedAt)}
             {selected.author?.displayName
               ? ` · ${selected.author.displayName}`
               : ''}
@@ -168,7 +159,7 @@ export const DataExplorerScreen = () => {
           )}
 
           <div className="detail-body">
-            {selected.content ?? 'Không có nội dung chi tiết.'}
+            {selected.content ?? (selected.metadata['hasMedia'] === true ? 'Tin nhắn có ảnh/video; mở nguồn gốc để xem nội dung đa phương tiện.' : 'Không có nội dung chi tiết.')}
           </div>
 
           {getRecordVideoUrls(selected).length > 0 && (
@@ -188,14 +179,35 @@ export const DataExplorerScreen = () => {
             </div>
           )}
 
-          {selected.canonicalUrl && (
+          {telegramLinks && (
+            <div className="row-list">
+              <span className="row-sub">ID nhóm/kênh: {String(selected.metadata['containerId'] ?? 'Chưa xác định')}</span>
+              <span className="row-sub">ID tin nhắn/bài viết: {selected.externalId ?? 'Chưa xác định'}</span>
+              <span className="row-sub">Chỉ số tại phiên bản đã lưu (không phải số liệu trực tiếp).</span>
+              {engagement.map(([label,count])=>typeof count==='number'&&<span key={label} className="row-sub">{label}: {count.toLocaleString('vi-VN')}</span>)}
+              {reactions.length>0&&<span className="row-sub">Cảm xúc: {reactions.join(' · ')}</span>}
+              {!isVerifiedDeliveryRecord(selected) && <span className="row-sub">Bản ghi cũ chưa đủ bằng chứng nguồn, cần thu thập lại.</span>}
+              {!telegramLinks.message && <span className="row-sub">Chưa có liên kết tin nhắn đáng tin cậy; đối chiếu bằng ID trong nhóm.</span>}
+              {telegramLinks.conversation && (
+                <a href={telegramLinks.conversation} target="_blank" rel="noopener noreferrer" className="detail-link">
+                  <span>Mở nhóm/kênh trên Telegram Web</span><ExternalLinkIcon />
+                </a>
+              )}
+              {telegramLinks.parent && (
+                <a href={telegramLinks.parent} target="_blank" rel="noopener noreferrer" className="detail-link">
+                  <span>Mở bài viết chứa bình luận</span><ExternalLinkIcon />
+                </a>
+              )}
+            </div>
+          )}
+          {originalUrl && (
             <a
-              href={selected.canonicalUrl}
+              href={originalUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="detail-link"
             >
-              <span>Mở bài viết gốc</span>
+              <span>{telegramLinks ? 'Mở đúng tin nhắn/bài viết trên Telegram' : 'Mở bài viết gốc'}</span>
               <ExternalLinkIcon />
             </a>
           )}
@@ -245,10 +257,10 @@ export const DataExplorerScreen = () => {
           </section>
         )}
 
-        {selected.type === 'news' && relatedComments.length > 0 && (
+        {(selected.type === 'news' || selected.type === 'post') && relatedComments.length > 0 && (
           <section className="surface-card">
             <h3 className="card-title">
-              Bình luận liên quan ({rootComments.length})
+              Bình luận liên quan ({relatedComments.length}) · Mới nhất trước
             </h3>
             <div className="row-list">
               {rootComments.map((comment) => {
@@ -260,9 +272,7 @@ export const DataExplorerScreen = () => {
                     <div className="row-text">
                       <span className="row-title">
                         {comment.author?.displayName ?? 'Ẩn danh'} ·{' '}
-                        {formatDateTime(
-                          comment.publishedAt ?? comment.firstCollectedAt,
-                        )}
+                        {comment.publishedAt ? formatDateTime(comment.publishedAt) : 'Chưa xác minh thời gian đăng'}
                       </span>
                       <span className="row-sub">{comment.content ?? ''}</span>
                       {replies.length > 0 && (
@@ -273,9 +283,7 @@ export const DataExplorerScreen = () => {
                                 <span className="row-title">
                                   Phản hồi ·{' '}
                                   {reply.author?.displayName ?? 'Ẩn danh'} ·{' '}
-                                  {formatDateTime(
-                                    reply.publishedAt ?? reply.firstCollectedAt,
-                                  )}
+                                  {reply.publishedAt ? formatDateTime(reply.publishedAt) : 'Chưa xác minh thời gian đăng'}
                                 </span>
                                 <span className="row-sub">
                                   {reply.content ?? ''}
@@ -367,8 +375,7 @@ export const DataExplorerScreen = () => {
             value={sourceFilter}
             onChange={(event) => {
               const nextSource = event.target.value;
-              setSourceFilter(nextSource);
-              void fetchPage(0, false, nextSource, typeFilter);
+              store.setQuery({sourceId:nextSource,containerId:''});
             }}
           >
             <option value="all">Tất cả nguồn</option>
@@ -380,14 +387,22 @@ export const DataExplorerScreen = () => {
             <option value="zalo">Zalo</option>
           </select>
 
+          {sourceFilter === 'telegram' && (
+            <select aria-label="Lọc theo nhóm/kênh Telegram" className="select"
+              value={query.containerId ?? ''} onChange={(event)=>store.setQuery({containerId:event.target.value})}>
+              <option value="">Tất cả nhóm/kênh Telegram</option>
+              {telegramTargets.map((target)=><option key={target.containerId} value={target.containerId}>
+                {target.displayName ?? target.containerId} ({target.containerId})
+              </option>)}
+            </select>
+          )}
           <select
             aria-label="Lọc theo loại"
             className="select"
             value={typeFilter}
             onChange={(event) => {
               const nextType = event.target.value;
-              setTypeFilter(nextType);
-              void fetchPage(0, false, sourceFilter, nextType);
+              store.setQuery({contentType:nextType});
             }}
           >
             <option value="all">Mọi loại</option>
@@ -399,7 +414,7 @@ export const DataExplorerScreen = () => {
           </select>
 
           <select
-            aria-label="Lọc theo thời gian"
+            aria-label="Lọc theo thời gian thu thập"
             className="select"
             value={timeRange}
             onChange={(event) => {
@@ -411,24 +426,38 @@ export const DataExplorerScreen = () => {
             <option value="today">Hôm nay</option>
             <option value="7d">7 ngày</option>
           </select>
+
+          <select
+            aria-label="Trạng thái xác minh"
+            className="select"
+            value={verifiedOnly ? 'verified' : 'all'}
+            onChange={(event) => {
+              const nextVerifiedOnly = event.target.value === 'verified';
+              store.setQuery({verifiedOnly:nextVerifiedOnly});
+            }}
+          >
+            <option value="verified">Đã xác minh</option>
+            <option value="all">Tất cả (gồm dữ liệu cũ)</option>
+          </select>
         </div>
 
         <div className="card-header">
           <span className="row-sub">
             Hiển thị {filtered.length} bản ghi thực
-            {hasLoaded ? ` (tổng DB: ${totalInDb})` : ''}
+            {hasLoaded ? ` (tổng phù hợp: ${totalInDb})` : ''}
           </span>
           <button
             type="button"
             className="btn btn-secondary"
             disabled={isLoading}
             onClick={() => {
-              void fetchPage(0, false);
+              void store.refresh();
             }}
           >
             {isLoading ? 'Đang tải...' : hasLoaded ? 'Tải lại' : 'Tải dữ liệu'}
           </button>
         </div>
+        {hasLoaded && <p className="row-sub">Mới nhất theo thời gian đăng · Bản ghi chưa rõ ngày đăng nằm cuối · Tự cập nhật.</p>}
         {hasLoaded && (
           <div className="row-sub">
             Tin tức: {breakdown.articles} · Cộng đồng: {breakdown.communityPosts}{' '}
@@ -450,7 +479,7 @@ export const DataExplorerScreen = () => {
               type="button"
               className="btn btn-primary"
               onClick={() => {
-                void fetchPage(0, false);
+                void store.refresh();
               }}
             >
               Tải dữ liệu
@@ -482,17 +511,16 @@ export const DataExplorerScreen = () => {
               >
                 <div className="record-item-top">
                   <span>
-                    {meta.label} &middot; {getRecordTypeDisplayLabel(record)}
+                    {meta.label} &middot; {getRecordTypeDisplayLabel(record)} &middot; {isVerifiedDeliveryRecord(record) ? 'Đã xác minh' : 'Chờ rà soát'}
                   </span>
                   <span>
-                    {formatDateTime(
-                      record.publishedAt ?? record.firstCollectedAt,
-                    )}
+                    {record.publishedAt ? 'Đăng: ' + formatDateTime(record.publishedAt) : 'Chưa rõ thời gian đăng'}
                   </span>
                 </div>
                 <p className="record-item-title">
                   {record.title ?? 'Không có tiêu đề'}
                 </p>
+                <span className="row-sub">Thu thập: {formatDateTime(record.firstCollectedAt)}</span>
                 {excerpt && <p className="record-item-excerpt">{excerpt}</p>}
               </button>
             );
@@ -504,7 +532,7 @@ export const DataExplorerScreen = () => {
               className="btn btn-secondary btn-block"
               disabled={isLoading}
               onClick={() => {
-                void fetchPage(records.length, true);
+                store.loadMore();
               }}
             >
               {isLoading ? 'Đang tải thêm...' : 'Tải thêm'}

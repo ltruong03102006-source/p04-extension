@@ -98,7 +98,9 @@ export const testTelegramConnection = (): Promise<
 
 export const upsertTelegramTarget = (payload: {
   readonly containerId: string;
-  readonly containerType: 'group' | 'channel';
+  readonly containerType: 'group' | 'channel' | 'thread';
+  readonly parentContainerId?: string;
+  readonly parentExternalId?: string;
   readonly displayName: string;
   readonly enabled: boolean;
   readonly preferredMethod: 'official-api' | 'dom' | 'public-preview';

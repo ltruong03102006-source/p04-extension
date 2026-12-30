@@ -95,6 +95,7 @@ export interface RecordPersistenceServiceDependencies {
   readonly hashService: HashService;
   readonly now?: () => string;
   readonly estimateStorage?: EstimateStorageFn;
+  readonly onCommittedChange?: () => void;
 }
 
 export class RecordPersistenceService implements RecordPersistencePort {
@@ -102,6 +103,7 @@ export class RecordPersistenceService implements RecordPersistencePort {
   private readonly hashService: HashService;
   private readonly now: () => string;
   private readonly estimateStorage: EstimateStorageFn;
+  private readonly onCommittedChange: (() => void) | undefined;
   private readonly recordRepo: DexieFinancialRecordRepository;
   private readonly identityRepo: DexieRecordIdentityRepository;
   private readonly versionRepo: DexieRecordVersionRepository;
@@ -112,6 +114,7 @@ export class RecordPersistenceService implements RecordPersistencePort {
     this.hashService = deps.hashService;
     this.now = deps.now ?? (() => new Date().toISOString());
     this.estimateStorage = deps.estimateStorage ?? defaultEstimateStorage;
+    this.onCommittedChange = deps.onCommittedChange;
     this.recordRepo = new DexieFinancialRecordRepository(deps.db);
     this.identityRepo = new DexieRecordIdentityRepository(deps.db);
     this.versionRepo = new DexieRecordVersionRepository(deps.db);
@@ -395,10 +398,15 @@ export class RecordPersistenceService implements RecordPersistencePort {
     };
   }
 
+  private reportCommittedChange(changed: boolean): void {
+    if (!changed || !this.onCommittedChange) return;
+    try { this.onCommittedChange(); } catch { return; }
+  }
+
   async persist(input: PersistRecordInput): Promise<PersistenceResult> {
     try {
       const prepared = await this.prepareRecord(input);
-      return await this.db.transaction(
+      const committed = await this.db.transaction(
         'rw',
         [
           this.db.records,
@@ -422,6 +430,8 @@ export class RecordPersistenceService implements RecordPersistencePort {
           return this.applyPreparedInTransaction(prepared);
         },
       );
+      this.reportCommittedChange(committed.action !== 'unchanged');
+      return committed;
     } catch (error) {
       throw mapToPersistenceError(
         error,
@@ -539,6 +549,7 @@ export class RecordPersistenceService implements RecordPersistencePort {
       }
     }
 
+    this.reportCommittedChange(inserted + updated > 0);
     return {
       total: inputs.length,
       inserted,
@@ -616,6 +627,7 @@ export class RecordPersistenceService implements RecordPersistencePort {
         }
       }
 
+      this.reportCommittedChange(inserted + updated > 0);
       return {
         total: inputs.length,
         inserted,
@@ -702,6 +714,7 @@ export class RecordPersistenceService implements RecordPersistencePort {
       status: hasNewerTimestamp ? 'potentially-updated' : 'known',
       recordId: record.id,
       currentVersion: record.version,
+      ...(options.includeCurrentRecord ? {currentRecord:toRecordSnapshot(record)} : {}),
     };
   }
 

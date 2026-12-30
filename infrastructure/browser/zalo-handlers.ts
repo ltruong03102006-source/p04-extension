@@ -7,6 +7,7 @@ import {
 } from '@/core/errors';
 import type {
   FinancialRecordRepository,
+  DexieCollectionRunRepository,
   SettingsRepository,
 } from '@/persistence';
 import {
@@ -34,6 +35,10 @@ export interface ZaloHandlerDeps {
   readonly settingsRepository: SettingsRepository;
   readonly recordRepository: FinancialRecordRepository;
   readonly ensureDatabaseReady: () => Promise<void>;
+  readonly runRepository?: DexieCollectionRunRepository;
+  readonly requestImmediateCollection?: (containerIds: readonly string[]) => Promise<void>;
+  readonly reconcileSchedule?: () => Promise<void>;
+  readonly discoverGroups?: () => Promise<readonly string[]>;
 }
 
 export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
@@ -53,19 +58,20 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
 
   const saveConfig = async (config: ZaloConfigPersisted): Promise<void> => {
     await deps.settingsRepository.set(ZALO_CONFIG_STORAGE_KEY, config);
+    await deps.reconcileSchedule?.();
   };
 
   const buildStatus = async (): Promise<ZaloStatusData> => {
     const config = await loadConfig();
-    const [recordCount,verified] = await Promise.all([deps.recordRepository.count('zalo'),deps.recordRepository.query({sourceId:'zalo',verifiedOnly:true,limit:1})]);
+    const [recordCount,verified,latest] = await Promise.all([deps.recordRepository.count('zalo'),deps.recordRepository.query({sourceId:'zalo',verifiedOnly:true,limit:1}),deps.runRepository?.latestAccepted('zalo')]);
     return {
       enabled: config.enabled,
       officialApiStatus: 'unavailable',
-      domParserStatus: 'unverified',
+      domParserStatus: 'available',
       targets: config.targets,
       recordCount,
       verifiedRecordCount:verified.total,
-      lastSuccessfulAt: config.lastSuccessfulAt,
+      lastSuccessfulAt: latest?.completedAt ?? config.lastSuccessfulAt,
       lastError,
     };
   };
@@ -96,31 +102,39 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
         case 'zalo.get_status': {
           return createSuccessResponse(await buildStatus());
         }
+        case 'zalo.discover_groups': {
+          const groups=await deps.discoverGroups?.() ?? [];
+          return createSuccessResponse({containerIds:[...new Set(groups.filter(id=>/^g\d+$/.test(id)))].slice(0,100)});
+        }
         case 'zalo.set_enabled': {
           const config = await loadConfig();
           await saveConfig({ ...config, enabled: message.payload.enabled });
+          if(message.payload.enabled) await deps.requestImmediateCollection?.(config.targets.filter(t=>t.enabled&&t.scopeVerified&&t.permissionStatus==='authorized').map(t=>t.containerId));
           return createSuccessResponse(await buildStatus());
         }
         case 'zalo.upsert_target': {
           const config = await loadConfig();
           const containerId = message.payload.containerId.trim();
+          if(!/^g\d+$/.test(containerId)) throw createStructuredError({code:'ZALO_GROUP_IDENTITY_UNVERIFIED',category:'VALIDATION_ERROR',message:'Use a verified Zalo group ID beginning with g followed by digits.',sourceId:'zalo',retryable:false});
           const existing = config.targets.find(
             (target) => target.containerId === containerId,
           );
           const permissionStatus =
             existing?.permissionStatus === 'access_restricted'
               ? 'access_restricted'
-              : 'authorization_required';
+              : 'authorized';
           const target: AuthorizedSocialTarget = {
             source: 'zalo',
             containerId,
             containerType: 'group',
             displayName: message.payload.displayName.trim(),
             enabled: message.payload.enabled,
-            scopeVerified: false,
+            scopeVerified: permissionStatus === 'authorized',
             preferredMethod: 'dom',
             permissionStatus,
-            collectionStatus: message.payload.enabled ? permissionStatus : 'disabled',
+            collectionStatus: message.payload.enabled
+              ? permissionStatus === 'authorized' ? 'ready' : permissionStatus
+              : 'disabled',
           };
           await saveConfig({
             ...config,
@@ -129,6 +143,7 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
               target,
             ],
           });
+          if(config.enabled&&target.enabled) await deps.requestImmediateCollection?.([containerId]);
           return createSuccessResponse(await buildStatus());
         }
         case 'zalo.remove_target': {

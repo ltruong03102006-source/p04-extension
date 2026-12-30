@@ -138,7 +138,7 @@ describe('Runtime messaging router', () => {
     }
 
     const listResp = await route(
-      { type: 'records.list', payload: { offset: 0, limit: 10 } },
+      { type: 'records.list', payload: { offset: 0, limit: 10, order: 'published_desc', verifiedOnly: true } },
       { id: TEST_EXTENSION_ID },
     );
     expect(listResp.ok).toBe(true);

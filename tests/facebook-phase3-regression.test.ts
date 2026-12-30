@@ -67,6 +67,18 @@ describe('Phase 3 Facebook DOM and scope regression', () => {
     expect(scan(html, new Set(), 1)).toHaveLength(1);
   });
 
+  it('passes real parser comment and reply output through the background identity guard', () => {
+    const html = '<div role="article"><a href="' + commentLink + '&tracking=secret">time</a><div dir="auto">Real comment</div><div role="article"><a href="' + commentLink + '&reply_comment_id=790">time</a><div dir="auto">Real reply</div></div></div>';
+    const events = scan(html);
+    expect(events.map((record) => record.sourceUrl)).toEqual([commentLink, commentLink + '&reply_comment_id=790']);
+    const sender = { id: 'fixture', tab: { id: 1 }, url: pageUrl };
+    expect(verifySocialDomScope({ source: 'facebook', containerId: '123', pageUrl, events }, sender, 'fixture')).toMatchObject({ containerId: '123' });
+    expect(events.every((record) => new SocialDataQualityGate().evaluate(record, { source: 'facebook', scopeId: '123', runId: 'fixture', evaluatedAt: collectedAt }).decision === 'accepted')).toBe(true);
+    const first = events[0];
+    if (!first) throw new Error('missing comment');
+    expect(verifySocialDomScope({ source: 'facebook', containerId: '123', pageUrl, events: [{ ...first, sourceUrl: postLink }] }, sender, 'fixture')).toBeNull();
+  });
+
   it('rejects an outside-group post or comment even if the claimed record scope is authorized', () => {
     const other = 'https://www.facebook.com/groups/999/posts/456/';
     expect(parseFacebookDomCandidate({ ...groupInput, candidateLinks: [other] })).toMatchObject({ status: 'skipped', reason: 'scope_mismatch' });

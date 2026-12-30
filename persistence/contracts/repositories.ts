@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { RelatedRecordRoot } from '@/core/contracts/record-relations';
 import {
   type Author,
   type CollectionCheckpoint,
@@ -38,6 +39,9 @@ export interface RecordQueryOptions extends PaginationOptions {
   readonly type?: ContentType;
   readonly verifiedOnly?: boolean;
   readonly excludeMock?: boolean;
+  readonly order?: 'collected_desc' | 'published_desc';
+  readonly relatedRoot?: RelatedRecordRoot;
+  readonly containerId?: string;
 }
 
 export interface FinancialRecordRepository {
@@ -144,6 +148,7 @@ export interface PrefetchLookupResult {
   readonly status: ExistingRecordStatus;
   readonly recordId: string | null;
   readonly currentVersion: number | null;
+  readonly currentRecord?: FinancialRecord;
 }
 
 export const storageEstimateSchema = z
@@ -212,6 +217,7 @@ export interface PersistRecordBatchOptions {
 
 export interface PrefetchLookupOptions {
   readonly identityScope?: string | null;
+  readonly includeCurrentRecord?: boolean;
   readonly urlPolicy?: UrlNormalizationPolicy;
 }
 

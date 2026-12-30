@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { relatedRecordRootSchema } from '@/core/contracts/record-relations';
 import { auditOptionsSchema } from '@/audit/audit-contracts';
 import {
   collectionStatusSchema,
@@ -68,6 +69,11 @@ export const listRecordsRequestSchema = z
         limit: z.number().int().positive().max(100).optional(),
         sourceId: sourceIdSchema.optional(),
         contentType: contentTypeSchema.optional(),
+        order: z.enum(['collected_desc', 'published_desc']).optional(),
+        verifiedOnly: z.boolean().optional(),
+        excludeMock: z.boolean().optional(),
+        relatedRoot: relatedRecordRootSchema.optional(),
+        containerId: z.string().min(1).max(128).optional(),
       })
       .strict()
       .optional(),
@@ -597,7 +603,8 @@ export const createErrorResponse = (
 export interface MessageSenderInfo {
   readonly id?: string | undefined;
   readonly url?: string | undefined;
-  readonly tab?: { readonly id?: number | undefined } | undefined;
+  readonly tab?: { readonly id?: number | undefined; readonly url?: string | undefined } | undefined;
+  readonly frameId?: number | undefined;
 }
 
 export const isTrustedExtensionSender = (

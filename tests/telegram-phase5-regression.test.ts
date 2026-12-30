@@ -6,7 +6,7 @@ import { CollectionScheduler } from '@/collectors/scheduler';
 import { COLLECTION_DESIRED_STATE_KEY } from '@/collectors/policies';
 import { TelegramSessionTokenStore } from '@/infrastructure/auth';
 import { createTelegramMessageHandler, DEFAULT_TELEGRAM_CONFIG, TELEGRAM_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/telegram-handlers';
-import { telegramRecordAllowed } from '@/infrastructure/browser/telegram-runtime';
+import { TELEGRAM_NEXT_POLL_KEY, telegramRecordAllowed } from '@/infrastructure/browser/telegram-runtime';
 import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
 import { telegramConfigPersistedSchema } from '@/infrastructure/messaging';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
@@ -44,6 +44,8 @@ const setup = async () => {
   let peerId = Number(PEER);
   let now = Date.parse(STAMP);
   let canFetch = true;
+  let scheduleReconciles = 0;
+  const domScanRequests: string[][] = [];
   const botFetch = vi.fn<typeof fetch>(async (input) => {
     const url = new URL(String(input));
     const result = url.pathname.endsWith('/getChat')
@@ -54,14 +56,35 @@ const setup = async () => {
   const publicFetch = vi.fn<typeof fetch>(async()=>new Response(HTML));
   const client = new TelegramBotClient({tokenProvider:tokenStore,fetchImpl:botFetch});
   const adapter = new TelegramSourceAdapter({client,targetRegistry:registry,ingestor,checkpointRepository:new DexieCheckpointRepository(db),now:()=>now});
-  const handler = createTelegramMessageHandler({extensionId:EXT,tokenStore,client,adapter,targetRegistry:registry,settingsRepository:settings,recordRepository:new DexieFinancialRecordRepository(db),ensureDatabaseReady:()=>initializeDatabase(db),ingestor,runRecorder,runRepository,publicFetch,hasHostPermission:async()=>canFetch,now:()=>now});
+  const handler = createTelegramMessageHandler({extensionId:EXT,tokenStore,client,adapter,targetRegistry:registry,settingsRepository:settings,recordRepository:new DexieFinancialRecordRepository(db),ensureDatabaseReady:()=>initializeDatabase(db),ingestor,runRecorder,runRepository,publicFetch,hasHostPermission:async()=>canFetch,reconcileSchedule:async()=>{scheduleReconciles+=1;},requestImmediateDomCollection:async(ids)=>{domScanRequests.push([...ids]);},now:()=>now});
   const add = (method:'official-api'|'dom'|'public-preview', id=method==='public-preview'?'@'+USERNAME:PEER) => handler({type:'telegram.upsert_target',payload:{containerId:id,containerType:'channel',displayName:'Fixture',enabled:true,preferredMethod:method}},SENDER);
   const run = () => handler({type:'telegram.run_now'},SENDER);
-  return {db,handler,settings,registry,persistence,ingestor,botFetch,publicFetch,add,run,config,setPeer:(id:number)=>{peerId=id;},advance:()=>{now+=60_001;},denyHost:()=>{canFetch=false;}};
+  return {db,handler,settings,registry,persistence,ingestor,botFetch,publicFetch,add,run,config,setPeer:(id:number)=>{peerId=id;},advance:()=>{now+=60_001;},denyHost:()=>{canFetch=false;},scheduleReconciles:()=>scheduleReconciles,domScanRequests:()=>domScanRequests,now:()=>now};
 };
-const webRecord = () => normalizeTelegramWebItem({externalId:'42',webChatId:PEER,containerName:'Fixture',chatType:'channel',text:'Market fixture post',publishedAt:'2026-12-30T06:29:00.000Z',updatedAt:null,replyToMessageId:null,hasMedia:false,isEdited:false,sourceUrl:'https://web.telegram.org/a/#'+PEER+'?msg=42'},{collectedAt:STAMP,selectorProfile:'fixture'})!;
+const webRecord = () => { const record = normalizeTelegramWebItem({externalId:'42',webChatId:PEER,containerName:'Fixture',chatType:'channel',text:'Market fixture post',publishedAt:'2026-12-30T06:29:00.000Z',updatedAt:null,replyToMessageId:null,hasMedia:false,isEdited:false,sourceUrl:'https://web.telegram.org/a/#'+PEER+'?msg=42'},{collectedAt:STAMP,selectorProfile:'fixture'})!; return {...record,metadata:{...record.metadata,domBodyVersion:2,domListKey:PEER+'_-1_thread',domElementId:'message-42'}}; };
 
 describe('Phase 5 runtime integration',()=>{
+  it('requests an immediate DOM scan when an approved Web target is added',async()=>{
+    const s=await setup();
+    await s.add('dom');
+    expect(s.domScanRequests()).toEqual([[PEER]]);
+  });
+
+  it('moves a re-enabled eligible Bot target to immediate polling without changing the stored opt-out on reload',async()=>{
+    const s=await setup();
+    await s.add('official-api');
+    await s.add('dom','-100999');
+    await s.settings.set(TELEGRAM_NEXT_POLL_KEY,s.now()+120_000);
+    await s.handler({type:'telegram.set_enabled',payload:{enabled:false}},SENDER);
+    expect((await s.config()).enabled).toBe(false);
+    const beforeReenable=s.scheduleReconciles();
+    await s.handler({type:'telegram.set_enabled',payload:{enabled:true}},SENDER);
+    expect((await s.config()).enabled).toBe(true);
+    expect(await s.handler.nextRunAt()).toBe(s.now());
+    expect(s.scheduleReconciles()).toBe(beforeReenable+1);
+    expect(s.domScanRequests()).toEqual([['-100999'], ['-100999']]);
+  });
+
   it('deduplicates the same peer/message through real Bot, Web and verified Public ingestion',async()=>{
     const s = await setup();
     await s.add('official-api');

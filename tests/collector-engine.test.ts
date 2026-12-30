@@ -391,6 +391,30 @@ describe('Collector Engine integration', () => {
     expect(startupWhenStopped.results).toHaveLength(0);
   });
 
+  it('defaults global collection and newly registered source states on while preserving manual opt-out', async () => {
+    const adapter = new CustomMockAdapter('future-production-source', async () => ({
+      rawRecords: [],
+      nextCursor: null,
+      hasMore: false,
+    }));
+    const h = await createEngineHarness([adapter]);
+    dbs.push(h.db);
+
+    const initial = await h.lifecycle.getStatus();
+    expect(initial.desiredState).toBe('running');
+    expect(initial.sources).toEqual([
+      expect.objectContaining({ sourceId: 'future-production-source', enabled: true }),
+    ]);
+
+    await h.lifecycle.setSourceEnabled('future-production-source', false);
+    await h.lifecycle.pause();
+    const paused = await h.lifecycle.getStatus();
+    expect(paused.desiredState).toBe('paused');
+    expect(paused.sources).toEqual([
+      expect.objectContaining({ sourceId: 'future-production-source', enabled: false, status: 'disabled' }),
+    ]);
+  });
+
   it('isolates failing and rate-limited sources while healthy sources succeed', async () => {
     const healthy = new CustomMockAdapter('healthy', async () => ({
       rawRecords: [makeRawRecord('healthy', 'h-1', '[MOCK] Healthy')],

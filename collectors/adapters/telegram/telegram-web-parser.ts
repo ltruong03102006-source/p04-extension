@@ -55,6 +55,7 @@ export interface TelegramWebNormalizationOptions {
   readonly collectedAt: string;
   readonly verifiedChatIdMap?: Readonly<Record<string, string>>;
   readonly selectorProfile: string;
+  readonly discussion?: { readonly containerId: string; readonly parentContainerId: string; readonly parentExternalId: string };
 }
 
 export const resolveCanonicalTelegramChatId = (
@@ -90,9 +91,11 @@ export const normalizeTelegramWebItem = (
       ? 'post'
       : 'message';
 
+  const discussion = options.discussion;
+  if (discussion && (!item.isComment || !item.threadId || discussion.containerId !== webChatId + '_' + item.threadId || item.externalId === item.threadId)) return null;
   const { containerId, verifiedMapping } = resolveCanonicalTelegramChatId(
     webChatId,
-    options.verifiedChatIdMap,
+    discussion ? { [webChatId]: discussion.containerId } : options.verifiedChatIdMap,
   );
 
   const normalizedExternalId =
@@ -126,6 +129,7 @@ export const normalizeTelegramWebItem = (
       : null;
 
   const parentId =
+    discussion ? buildSocialStableKey({source:'telegram',type:'post',containerId:discussion.parentContainerId,externalId:discussion.parentExternalId,sourceUrl:null}) :
     item.replyToMessageId && item.replyToMessageId.trim().length > 0
       ? buildSocialStableKey({
           source: 'telegram',
@@ -145,7 +149,7 @@ export const normalizeTelegramWebItem = (
         : null;
 
   const rootId =
-    normalizedThreadId ??
+    discussion?.parentExternalId ?? normalizedThreadId ??
     (item.replyToMessageId && item.replyToMessageId.trim().length > 0
       ? item.replyToMessageId.trim()
       : normalizedExternalId);
@@ -178,6 +182,7 @@ export const normalizeTelegramWebItem = (
       chatType: item.chatType,
       isComment: item.isComment ?? false,
       threadId: normalizedThreadId,
+      ...(discussion ? { relatedContainerId: discussion.parentContainerId, relatedPostId:discussion.parentExternalId, discussionPeerId:webChatId, commentKind:'article_comment' } : {}),
       isEdited: item.isEdited,
       hasMedia: item.hasMedia,
       selectorProfile: options.selectorProfile,

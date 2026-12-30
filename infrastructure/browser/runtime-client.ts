@@ -101,6 +101,11 @@ export const listPersistedRecords = (params?: {
   limit?: number;
   sourceId?: string;
   contentType?: ContentType;
+  order?: 'collected_desc' | 'published_desc';
+  relatedRoot?: import('@/core/contracts/record-relations').RelatedRecordRoot;
+  containerId?: string;
+  verifiedOnly?: boolean;
+  excludeMock?: boolean;
 }): Promise<MessageResponse<ListRecordsData>> =>
   sendTypedMessage(
     params ? { type: 'records.list', payload: params } : { type: 'records.list' },

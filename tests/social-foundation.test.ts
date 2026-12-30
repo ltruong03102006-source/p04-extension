@@ -57,12 +57,12 @@ const makeSocialEvent = (
   overrides: Partial<SocialRecord> = {},
 ): SocialRecord =>
   socialRecordSchema.parse({
-    id: 'telegram:post:chan-1:101',
+    id: 'telegram:post:-1001234567890:101',
     schemaVersion: SOCIAL_RECORD_SCHEMA_VERSION,
     source: 'telegram',
     type: 'post',
     externalId: '101',
-    containerId: 'chan-1',
+    containerId: '-1001234567890',
     containerName: 'Kênh Tài Chính',
     content: 'Cập nhật thị trường phiên sáng.',
     parentId: null,
@@ -152,7 +152,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
     const authorizedApi = registry.register({
       ...target,
       source: 'telegram',
-      containerId: 'chan-1',
+      containerId: '-1001234567890',
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
@@ -169,7 +169,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       type: 'social.dom_events',
       payload: {
         source: 'telegram',
-        containerId: 'chan-1',
+        containerId: '-1001234567890',
         pageUrl: 'https://t.me/s/sample_channel',
         capturedAt: '2026-12-29T04:01:00.000Z',
         events: [makeSocialEvent({ collectionMethod: 'dom' })],
@@ -181,7 +181,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       type: 'social.dom_events',
       payload: {
         source: 'telegram',
-        containerId: 'chan-1',
+        containerId: '-1001234567890',
         pageUrl: 'https://t.me/s/sample_channel',
         capturedAt: '2026-12-29T04:01:00.000Z',
         events: Array.from(
@@ -209,7 +209,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
     const registry = new AuthorizedSocialTargetRegistry();
     registry.register({
       source: 'telegram',
-      containerId: 'chan-1',
+      containerId: '-1001234567890',
       containerType: 'channel',
       displayName: 'Kênh Tài Chính',
       enabled: true,
@@ -247,7 +247,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
 
     registry.register({
       source: 'telegram',
-      containerId: 'chan-1',
+      containerId: '-1001234567890',
       containerType: 'channel',
       displayName: 'Kênh Tài Chính',
       enabled: true,
@@ -256,7 +256,11 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       scopeVerified: true,
       collectionStatus: 'ready',
     });
-    const postDomSameContent = makeSocialEvent({ collectionMethod: 'dom' });
+    const postDomSameContent = makeSocialEvent({
+      collectionMethod: 'dom',
+      sourceUrl: 'https://web.telegram.org/a/#-1001234567890?msg=101',
+      metadata: { domBodyVersion:2,domListKey: '-1001234567890_-1_thread', domElementId: 'message-101' },
+    });
     const second = await ingestor.ingest(
       [postDomSameContent],
       'telegram',
@@ -266,10 +270,12 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
     expect(second.insertedCount).toBe(0);
 
     const commentEvent = makeSocialEvent({
-      id: 'telegram:comment:chan-1:201',
+      id: 'telegram:comment:-1001234567890:201',
+      sourceUrl: 'https://web.telegram.org/a/#-1001234567890?msg=201',
+      metadata: { domBodyVersion:2,domListKey: '-1001234567890_-1_thread', domElementId: 'message-201' },
       type: 'comment',
       externalId: '201',
-      parentId: 'telegram:post:chan-1:101',
+      parentId: 'telegram:post:-1001234567890:101',
       rootId: '101',
       content: 'Bình luận mới trên bài đăng đã tồn tại.',
       collectionMethod: 'dom',
@@ -301,8 +307,8 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       'dom',
       '2026-12-29T04:04:00.000Z',
     );
-    expect(fourth.insertedCount).toBe(0);
-    expect(fourth.rejectedCount).toBe(1);
+    expect(fourth.insertedCount).toBe(1);
+    expect(fourth.rejectedCount).toBe(0);
 
     const mismatchedScope = makeSocialEvent({
       id: 'telegram:post:other:401',
@@ -315,14 +321,14 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       'telegram',
       'dom',
       '2026-12-29T04:05:00.000Z',
-      'chan-1',
+      '-1001234567890',
     );
     expect(scopeRejected.insertedCount).toBe(0);
     expect(scopeRejected.rejectedCount).toBe(1);
 
     const recordRepo = new DexieFinancialRecordRepository(db);
     expect(await recordRepo.count('telegram')).toBe(2);
-    expect(await recordRepo.count('zalo')).toBe(0);
+    expect(await recordRepo.count('zalo')).toBe(1);
 
     const downloader = new MemoryDownloader();
     const dispatcher = new DeliveryDispatcher({
@@ -339,6 +345,6 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       filter: { sourceId: 'telegram' },
     });
     expect(exported.exportedCount).toBeGreaterThanOrEqual(2);
-    expect(downloader.lastContent).toContain('"containerId":"chan-1"');
+    expect(downloader.lastContent).toContain('"containerId":"-1001234567890"');
   });
 });

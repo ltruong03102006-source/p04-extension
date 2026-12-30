@@ -22,9 +22,12 @@ import { WebCryptoHashService } from '@/infrastructure/crypto';
 
 const runtime = vi.hoisted(() => {
   const lifecycle: { main?: () => void } = {};
-  return { lifecycle, send: vi.fn(async (_message: unknown) => ({ ok: true })) };
+  return { lifecycle, send: vi.fn(async (message: unknown) => {
+    if(message!==null&&typeof message==='object'&&'type' in message&&message.type==='social.zalo_scope') return {ok:true,scope:{containerId:'g123',displayName:'Fixture'}};
+    return {ok:true};
+  }), addListener:vi.fn(), removeListener:vi.fn() };
 });
-vi.mock('wxt/browser', () => ({ browser: { runtime: { sendMessage: runtime.send } } }));
+vi.mock('wxt/browser', () => ({ browser: { runtime: { id:'fixture-ext',sendMessage: runtime.send,onMessage:{addListener:runtime.addListener,removeListener:runtime.removeListener} } } }));
 vi.mock('wxt/utils/define-content-script', () => ({
   defineContentScript: (options: { main: () => void }) => {
     runtime.lifecycle.main = options.main;
@@ -110,13 +113,22 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
     expect(controller.switchConversation('group-c').state).toBe('disabled');
   });
 
-  it('keeps diagnostic candidates out of production normalization, even when IDs are present', () => {
+  it('normalizes messages only when a group conversation and stable message IDs are present', () => {
     const scan = scanZaloMessageView(wrapDoc(parseHTML(html()).document));
     const item = scan.candidates[0];
     if (!item) throw new Error('Expected diagnostic fixture');
-    expect(scan).toMatchObject({ groupId: 'g123', conversationType: 'unknown', isGroupVerified: false, persistenceAllowed: false });
+    expect(scan).toMatchObject({ groupId: 'g123', conversationType: 'group', isGroupVerified: true, persistenceAllowed: true });
     expect(item.publishedAt).toBeNull();
-    expect(normalizeZaloDomCandidate(item, scan.groupId, scan.groupName, now)).toBeNull();
+    expect(item.identityConfidence).toBe('high');
+    expect(normalizeZaloDomCandidate(item, scan.groupId, scan.groupName, now)).toMatchObject({
+      source: 'zalo', containerId: 'g123', externalId: 'msg-42', collectionMethod: 'dom',
+    });
+  });
+
+  it('does not authorize non-group IDs or messages without stable IDs', () => {
+    const privateScan = scanZaloMessageView(wrapDoc(parseHTML(html('12345')).document));
+    expect(privateScan).toMatchObject({ conversationType: 'private', isGroupVerified: false, persistenceAllowed: false });
+    expect(normalizeZaloDomCandidate(privateScan.candidates[0]!, privateScan.groupId, privateScan.groupName, now)).toBeNull();
   });
 
   it.each(['99:99', '24:00', '12:60', '7:90'])('does not expose impossible send time %s', (time) => {
@@ -132,7 +144,7 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
     expect(evaluateZaloProductionReadiness({ ...ready, conversationType: 'private' }).state).toBe('BLOCKED');
   });
 
-  it('does not persist Zalo records or outbox events even with an externally asserted approved target', async () => {
+  it('persists Zalo records and outbox events for an explicitly authorized group', async () => {
     const db = new FinancialCollectorDatabase('phase4-zalo-regression-isolated');
     await initializeDatabase(db);
     try {
@@ -153,9 +165,9 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
         quarantine: new DexieSocialQuarantineRepository(db, hashService),
       });
       const result = await ingestor.ingest([record], 'zalo', 'dom', now, 'g123');
-      expect(result.rejectedCount).toBe(1);
-      expect(await db.records.count()).toBe(0);
-      expect(await db.outbox.count()).toBe(0);
+      expect(result.acceptedCount).toBe(1);
+      expect(await db.records.count()).toBe(1);
+      expect(await db.outbox.count()).toBe(1);
       expect(await db.socialQuarantine.count()).toBe(0);
     } finally {
       closeDatabase(db);
@@ -163,7 +175,7 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
     }
   });
 
-  it('keeps the actual content script diagnostic-only and sends no production batches', async () => {
+  it('sends a bounded production batch for a verified group conversation', async () => {
     const { window, document } = parseHTML(html());
     Object.defineProperty(window, 'location', { value: { href: 'https://chat.zalo.me/' }, configurable: true });
     vi.stubGlobal('window', window);
@@ -174,6 +186,10 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
     runtime.lifecycle.main();
     cleanup = () => window.dispatchEvent(new window.Event('pagehide'));
     await vi.advanceTimersByTimeAsync(1600);
-    expect(runtime.send).not.toHaveBeenCalled();
+    expect(runtime.send).toHaveBeenCalledTimes(2);
+    expect(runtime.send.mock.calls[0]?.[0]).toMatchObject({type:'social.zalo_scope',containerId:'g123'});
+    expect(runtime.send.mock.calls[1]?.[0]).toMatchObject({
+      type: 'social.dom_events', payload: { source: 'zalo', containerId: 'g123' },
+    });
   });
 });

@@ -1,8 +1,10 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { browser } from 'wxt/browser';
+import { socialScanRequestedMessageSchema, zaloScopeResponseSchema, zaloProbeRequestSchema } from '@/infrastructure/messaging/social-events';
 import {
   ZALO_SOURCE_ID,
   normalizeZaloDomCandidate,
+  resolveActiveZaloConversation,
   scanZaloMessageView,
   type ZaloDomElementLike,
   type ZaloDomRootLike,
@@ -42,104 +44,85 @@ export default defineContentScript({
   matches: ['https://chat.zalo.me/*'],
   runAt: 'document_idle',
   main() {
-    const seenIds = new Set<string>();
+    const seen = new Map<string,string>();
     let lastGroupId: string | null = null;
     let debounceTimer: number | null = null;
     let active = true;
+    let inFlight = false;
+    let pending = false;
 
-    const flush = async (): Promise<void> => {
-      if (!active) {
-        return;
-      }
-      const scan = scanZaloMessageView(wrapRoot(document), MAX_BATCH_SIZE);
-      if (
-        scan.conversationType !== 'group' ||
-        !scan.isGroupVerified ||
-        !scan.persistenceAllowed
-      ) {
-        return;
-      }
-      const groupId = scan.groupId;
-      if (!groupId) {
-        return;
-      }
-      if (lastGroupId && lastGroupId !== groupId) {
-        seenIds.clear();
-      }
-      lastGroupId = groupId;
+    const activeGroupId = (): string | null => resolveActiveZaloConversation(wrapRoot(document)).conversationId;
+    const fingerprint = (record:SocialRecord): string => JSON.stringify([record.containerName,record.content,record.publishedAt,record.updatedAt]);
 
-      const collectedAt = new Date().toISOString();
-      const events: SocialRecord[] = [];
-      for (const candidate of scan.candidates) {
-        const msgId = candidate.externalMessageId;
-        if (!msgId || seenIds.has(msgId)) {
-          continue;
-        }
-        const record = normalizeZaloDomCandidate(candidate, groupId, scan.groupName, collectedAt);
-        if (!record) {
-          continue;
-        }
-        events.push(record);
-        if (events.length >= MAX_BATCH_SIZE) {
-          break;
-        }
-      }
-
-      if (events.length === 0) {
-        return;
-      }
-
+    const flush = async (allowedIds?:ReadonlySet<string>): Promise<void> => {
+      if (!active) return;
+      if (inFlight) { pending=true; return; }
+      inFlight=true;
       try {
-        const ack: unknown = await browser.runtime.sendMessage({
-          type: 'social.dom_events',
-          payload: {
-            source: ZALO_SOURCE_ID,
-            containerId: groupId,
-            pageUrl: window.location.href,
-            capturedAt: collectedAt,
-            events,
-          },
-        });
-        if (ack !== null && typeof ack === 'object' && 'ok' in ack && ack.ok === true && lastGroupId === groupId) {
-          for (const event of events) {
-            if (event.externalId !== null) seenIds.add(event.externalId);
-          }
+        const groupId=activeGroupId();
+        if(!groupId || !/^g\d+$/.test(groupId) || (allowedIds && !allowedIds.has(groupId))) return;
+        const pageUrl=window.location.href;
+        const approved=zaloScopeResponseSchema.safeParse(await browser.runtime.sendMessage({type:'social.zalo_scope',pageUrl,containerId:groupId}));
+        if(!active || !approved.success || approved.data.scope.containerId!==groupId || groupId!==activeGroupId() || pageUrl!==window.location.href) return;
+        const scan=scanZaloMessageView(wrapRoot(document),100);
+        if(scan.groupId!==groupId || scan.conversationType!=='group' || !scan.isGroupVerified || !scan.persistenceAllowed) return;
+        if(lastGroupId!==groupId){seen.clear();lastGroupId=groupId;}
+        const collectedAt=new Date().toISOString();
+        const events:SocialRecord[]=[];
+        let remaining=false;
+        for(const candidate of [...scan.candidates].reverse()){
+          const record=normalizeZaloDomCandidate(candidate,groupId,approved.data.scope.displayName,collectedAt);
+          if(!record || seen.get(record.id)===fingerprint(record)) continue;
+          if(events.length>=MAX_BATCH_SIZE){remaining=true;break;}
+          events.push(record);
         }
-      } catch {
-        return;
+        if(!events.length || groupId!==activeGroupId() || pageUrl!==window.location.href) return;
+        const ack:unknown=await browser.runtime.sendMessage({
+          type:'social.dom_events',payload:{source:ZALO_SOURCE_ID,containerId:groupId,pageUrl,capturedAt:collectedAt,events},
+        });
+        if(ack!==null&&typeof ack==='object'&&'ok' in ack&&ack.ok===true&&active&&groupId===activeGroupId()){
+          for(const event of events) seen.set(event.id,fingerprint(event));
+          while(seen.size>1000){const first=seen.keys().next().value;if(first===undefined)break;seen.delete(first);}
+          if(remaining&&seen.size<1000) pending=true;
+        }
+      }catch{return;}finally{
+        inFlight=false;
+        if(pending&&active){pending=false;scheduleScan();}
       }
     };
 
-    const scheduleScan = (): void => {
-      if (!active) {
-        return;
-      }
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-      }
-      debounceTimer = window.setTimeout(() => {
-        debounceTimer = null;
-        void flush();
-      }, DEBOUNCE_MS);
+    const scheduleScan=():void=>{
+      if(!active || debounceTimer!==null) return;
+      debounceTimer=window.setTimeout(()=>{debounceTimer=null;void flush();},DEBOUNCE_MS);
     };
-
-    const observer = new MutationObserver(() => {
-      scheduleScan();
-    });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
-
-    window.addEventListener('pagehide', () => {
-      active = false;
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
+    const onScanMessage=(message:unknown,sender:{id?:string|undefined},sendResponse:(response:unknown)=>void):false=>{
+      if(sender.id===browser.runtime.id&&zaloProbeRequestSchema.safeParse(message).success){
+        const containerId=activeGroupId();
+        sendResponse(containerId&&/^g\d+$/.test(containerId)?{ok:true,containerId}:{ok:false});
+        return false;
       }
+      const parsed=socialScanRequestedMessageSchema.safeParse(message);
+      if(!parsed.success||sender.id!==browser.runtime.id||parsed.data.source!=='zalo')return false;
+      void flush(new Set(parsed.data.containerIds));
+      sendResponse({ok:true});
+      return false;
+    };
+    browser.runtime.onMessage.addListener(onScanMessage);
+    const observer=new MutationObserver(scheduleScan);
+    if(document.body) observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','id','anim-data-id']});
+    window.addEventListener('focus',scheduleScan);
+    window.addEventListener('scroll',scheduleScan,true);
+    document.addEventListener('visibilitychange',scheduleScan);
+    window.addEventListener('pagehide',()=>{
+      active=false;
+      if(debounceTimer!==null)window.clearTimeout(debounceTimer);
+      debounceTimer=null;
       observer.disconnect();
+      browser.runtime.onMessage.removeListener(onScanMessage);
+      window.removeEventListener('focus',scheduleScan);
+      window.removeEventListener('scroll',scheduleScan,true);
+      document.removeEventListener('visibilitychange',scheduleScan);
     });
-
     scheduleScan();
   },
 });

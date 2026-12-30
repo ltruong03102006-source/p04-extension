@@ -10,6 +10,8 @@ import {
   type FinancialRecord,
 } from './record';
 
+import { getTelegramRecordLinks, hasTelegramDomEvidence } from './telegram-provenance';
+
 export const SOCIAL_RECORD_SCHEMA_VERSION = 1;
 export const SOCIAL_INGESTION_VERIFICATION_VERSION = 1;
 
@@ -100,8 +102,15 @@ export const authorizedSocialTargetSchema = z
     preferredMethod: socialCollectionMethodSchema,
     permissionStatus: socialPermissionStatusSchema,
     collectionStatus: socialRuntimeStatusSchema,
+    parentContainerId: z.string().min(1).optional(),
+    parentExternalId: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .transform(({parentContainerId,parentExternalId,...target}) => ({
+    ...target,
+    ...(parentContainerId !== undefined ? {parentContainerId} : {}),
+    ...(parentExternalId !== undefined ? {parentExternalId} : {}),
+  }));
 
 export type AuthorizedSocialTarget = z.infer<
   typeof authorizedSocialTargetSchema
@@ -137,8 +146,9 @@ export const buildSocialStableKey = (input: SocialIdentityInput): string => {
   return `${input.source}:${input.type}:${scope}:unresolved`;
 };
 
-export const isVerifiedDeliveryRecord = (record: Pick<FinancialRecord, 'sourceId' | 'metadata'>): boolean => {
+export const isVerifiedDeliveryRecord = (record: Pick<FinancialRecord, 'sourceId' | 'externalId' | 'metadata'>): boolean => {
   if (!socialSourceIdSchema.safeParse(record.sourceId).success) return true;
+  if (record.sourceId === 'telegram' && record.metadata['collectionMethod'] === 'dom' && !hasTelegramDomEvidence(record)) return false;
   return record.metadata['socialVerificationVersion'] === SOCIAL_INGESTION_VERIFICATION_VERSION &&
     record.metadata['identityConfidence'] === 'high' && record.metadata['socialQualityDecision'] === 'accepted' &&
     typeof record.metadata['socialQualityPolicyVersion'] === 'number' && record.metadata['socialQualityPolicyVersion'] >= 2;
@@ -150,6 +160,10 @@ export const toFinancialRecordFromSocial = (
   const isSpaFragmentUrl =
     record.sourceUrl !== null && record.sourceUrl.includes('#');
   const useNullCanonical = isSpaFragmentUrl || record.type === 'comment';
+  const telegramPermalink = record.source === 'telegram' ? getTelegramRecordLinks({
+    externalId: record.externalId,
+    metadata: { ...record.metadata, containerId: record.containerId, sourceUrl: record.sourceUrl, collectionMethod: record.collectionMethod },
+  }).message : null;
   return financialRecordSchema.parse({
     schemaVersion: RECORD_SCHEMA_VERSION,
     id: record.id,
@@ -158,7 +172,7 @@ export const toFinancialRecordFromSocial = (
     type: record.type,
     title: record.containerName,
     content: record.content,
-    canonicalUrl: useNullCanonical ? null : record.sourceUrl,
+    canonicalUrl: telegramPermalink ?? (useNullCanonical ? null : record.sourceUrl),
     author: null,
     parentId: record.parentId,
     publishedAt: record.publishedAt,

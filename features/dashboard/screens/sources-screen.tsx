@@ -134,7 +134,7 @@ export const SourcesScreen = ({
                   </span>
                 </div>
               </div>
-              <StatusPill status={src.enabled ? src.status : 'disabled'} />
+              <StatusPill status={!src.enabled ? 'disabled' : snapshot.engineStatus && snapshot.engineStatus.desiredState !== 'running' ? 'paused' : src.status} />
             </div>
 
             <p className="row-sub">{meta.description}</p>
@@ -292,6 +292,8 @@ export const SourcesScreen = ({
 
       <SocialDashboardSection
         recordsBySource={snapshot.storageStats?.verifiedRecordsBySource ?? {}}
+        sourceStates={snapshot.socialSources ?? []}
+        sourceDetails={snapshot.socialDetails}
       />
     </>
   );

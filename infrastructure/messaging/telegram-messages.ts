@@ -81,6 +81,7 @@ export const telegramRunResultDataSchema = z
     unchangedCount: z.number().int().nonnegative(),
     failedCount: z.number().int().nonnegative(),
     checkpointCommitted: z.boolean(),
+    domScanRequested:z.boolean().optional(),
   })
   .strict();
 
@@ -120,6 +121,8 @@ export const telegramRuntimeMessageSchema = z.discriminatedUnion('type', [
           displayName: z.string().min(1),
           enabled: z.boolean(),
           preferredMethod: socialCollectionMethodSchema,
+          parentContainerId: z.string().min(1).optional(),
+          parentExternalId: z.string().min(1).optional(),
         })
         .strict(),
     })

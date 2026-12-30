@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { hasTelegramDomEvidence } from '@/core/contracts/telegram-provenance';
+import { isLinkedDiscussionParent } from '@/collectors/social/social-quality-gate';
 import { TelegramPublicSourceAdapter, type TelegramBotClient, type TelegramSourceAdapter } from '@/collectors/adapters/telegram';
 import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
 import type { AuthorizedSocialTarget, SocialCollectionMethod, SocialRecord } from '@/core/contracts';
@@ -15,10 +17,15 @@ export const telegramMethodAllowed = (config: TelegramConfigPersisted, method: S
   config.enabled && (config.methodPreference === 'hybrid' || config.methodPreference === method);
 
 export const telegramAuthorizedTargets = (config: TelegramConfigPersisted): AuthorizedSocialTarget[] =>
-  config.targets.filter((target) => target.source === 'telegram' && telegramMethodAllowed(config, target.preferredMethod));
+  config.targets.filter((target) => target.source === 'telegram' && telegramMethodAllowed(config, target.preferredMethod) &&
+    (target.containerType !== 'thread' || config.targets.some((parent) => parent.source === 'telegram' && parent.containerType === 'channel' && parent.containerId === target.parentContainerId && parent.enabled && parent.scopeVerified && parent.permissionStatus === 'authorized' && parent.preferredMethod === 'dom')));
 
 export const telegramRecordAllowed = (config: TelegramConfigPersisted, record: SocialRecord): boolean =>
   telegramMethodAllowed(config, record.collectionMethod) &&
+  (record.collectionMethod !== 'dom' || hasTelegramDomEvidence({
+    externalId: record.externalId,
+    metadata: { ...record.metadata, containerId: record.containerId, sourceUrl: record.sourceUrl },
+  })) &&
   telegramAuthorizedTargets(config).some((target) =>
     target.containerId === record.containerId && target.enabled && target.scopeVerified &&
     target.permissionStatus === 'authorized' && target.preferredMethod === record.collectionMethod &&
@@ -26,7 +33,13 @@ export const telegramRecordAllowed = (config: TelegramConfigPersisted, record: S
       (target.containerType === 'channel' && typeof record.metadata['publicChannelUsername'] === 'string' &&
         config.publicChannelUsernames?.[target.containerId] === record.metadata['publicChannelUsername'])) &&
     (target.containerType !== 'group' || record.type !== 'post') &&
-    (target.containerType !== 'channel' || record.type !== 'message')
+    (target.containerType !== 'channel' || record.type === 'post') &&
+    (target.containerType !== 'group' || record.collectionMethod !== 'dom' || record.type === 'message') &&
+    (target.containerType !== 'thread' ||
+      (isLinkedDiscussionParent(record) && record.metadata['relatedContainerId'] === target.parentContainerId && record.rootId === target.parentExternalId &&
+        record.sourceUrl !== null && record.sourceUrl.startsWith('https://web.telegram.org/a/#' + target.containerId + '?msg=') &&
+        record.sourceUrl.endsWith('?msg=' + record.externalId))) &&
+    (target.containerType === 'thread' || record.metadata['relatedContainerId'] === undefined)
   );
 
 export const normalizeTelegramPublicUsername = (value: string): string | null => {

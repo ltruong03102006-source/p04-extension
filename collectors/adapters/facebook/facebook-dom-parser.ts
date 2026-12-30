@@ -41,7 +41,9 @@ const parseFacebookScopeUrl = (rawUrl: string): URL | null => {
   }
 };
 
-export const resolveFacebookScope = (rawUrl: string): FacebookScopeResolution => {
+const RESERVED_PAGE_PATHS = new Set([...RESERVED_GROUP_PATHS, 'me','home','profile.php','story.php','permalink.php','login','logout','watch','reels','marketplace','messages','settings','share','photo','photos','events','pages','help','friends','notifications','search','gaming']);
+
+export const resolveFacebookScope = (rawUrl: string, approvedPageIds:ReadonlySet<string>=new Set()): FacebookScopeResolution => {
   const url = parseFacebookScopeUrl(rawUrl);
   if (!url) return { status: 'unsupported', reason: 'unsupported_context' };
   const group = /^\/groups\/([A-Za-z0-9._-]+)(?:\/(?:feed|(?:posts|permalink)\/[A-Za-z0-9]+))?\/?$/i.exec(url.pathname);
@@ -52,6 +54,9 @@ export const resolveFacebookScope = (rawUrl: string): FacebookScopeResolution =>
   if (page?.[1]) {
     return { status: 'verified', containerId: page[1], containerType: 'page' };
   }
+  const namedPage = /^\/([A-Za-z0-9._-]+)(?:\/(?:posts|permalink)\/(?:\d+|pfbid[A-Za-z0-9]+))?\/?$/i.exec(url.pathname);
+  const username = namedPage?.[1];
+  if(username && !RESERVED_PAGE_PATHS.has(username.toLowerCase()) && approvedPageIds.has(username)) return {status:'verified',containerId:username,containerType:'page'};
   return { status: 'unverified', reason: 'scope_unverified' };
 };
 
@@ -378,10 +383,13 @@ export const parseFacebookDomComment = (
     return null;
   }
 
-  const cleanPostUrl = input.commentPermalink.split('?')[0] ?? input.commentPermalink;
+  const cleanPostUrl = parsedUrl.origin + parsedUrl.pathname;
   const parentPostId = extractFacebookPostIdFromUrl(cleanPostUrl);
   if (!parentPostId) return null;
   const isReply = replyCommentId !== null && rootCommentId !== null;
+  const commentUrl = new URL(cleanPostUrl);
+  if (rootCommentId) commentUrl.searchParams.set('comment_id', rootCommentId);
+  if (replyCommentId) commentUrl.searchParams.set('reply_comment_id', replyCommentId);
   const parentId = isReply
     ? buildSocialStableKey({
         source: 'facebook',
@@ -428,11 +436,13 @@ export const parseFacebookDomComment = (
     publishedAt: parsedPublishedAt,
     updatedAt: null,
     collectedAt: input.collectedAt,
-    sourceUrl: cleanPostUrl,
+    sourceUrl: commentUrl.href,
     collectionMethod: 'dom',
     identityConfidence: 'high',
     metadata: {
       isReply,
+      commentKind: isReply ? 'reply' : 'article_comment',
+      parentCommentExternalId: isReply ? rootCommentId : null,
       parentPostId,
       rootCommentId,
       replyCommentId,

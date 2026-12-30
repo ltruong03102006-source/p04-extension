@@ -1,4 +1,6 @@
 import { isVerifiedDeliveryRecord } from '@/core/contracts';
+import { compareRecordsByPublication } from '@/core/contracts/record-order';
+import { matchesRelatedRecordRoot } from '@/core/contracts/record-relations';
 import type {
   FinancialRecordRepository,
   PaginatedResult,
@@ -44,7 +46,13 @@ export class DexieFinancialRecordRepository
     );
 
     let collection = this.db.records.toCollection();
-    if (options.sourceId !== undefined && options.type !== undefined) {
+    if (options.order === 'collected_desc') {
+      collection = this.db.records.orderBy('firstCollectedAt').reverse().filter(
+        (record) =>
+          (options.sourceId === undefined || record.sourceId === options.sourceId) &&
+          (options.type === undefined || record.type === options.type),
+      );
+    } else if (options.sourceId !== undefined && options.type !== undefined) {
       collection = this.db.records
         .where('[sourceId+type]')
         .equals([options.sourceId, options.type]);
@@ -56,6 +64,16 @@ export class DexieFinancialRecordRepository
 
     if (options.verifiedOnly || options.excludeMock) {
       collection = collection.filter((record) => (!options.verifiedOnly || isVerifiedDeliveryRecord(record)) && (!options.excludeMock || record.sourceId !== 'mock'));
+    }
+    const containerId = options.containerId;
+    if (containerId) collection = collection.filter((record) => record.metadata['containerId'] === containerId || record.metadata['relatedContainerId'] === containerId);
+    const relatedRoot = options.relatedRoot;
+    if (relatedRoot) collection = collection.filter((record) => matchesRelatedRecordRoot(record, relatedRoot));
+    if (options.order === 'published_desc') {
+      const sorted = (await collection.toArray()).sort(compareRecordsByPublication);
+      const total = sorted.length;
+      const items = sorted.slice(offset, offset + limit);
+      return { items, total, offset, limit, hasMore: offset + items.length < total };
     }
     const total = await collection.count();
     const items = await collection

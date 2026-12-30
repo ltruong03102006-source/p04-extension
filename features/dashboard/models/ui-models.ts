@@ -1,4 +1,6 @@
 import type { FinancialRecord } from '@/core/contracts';
+import { compareRecordsByPublication } from '@/core/contracts/record-order';
+import { getRelatedRecordRoot, matchesRelatedRecordRoot } from '@/core/contracts/record-relations';
 
 export type NavTab = 'overview' | 'sources' | 'data' | 'export' | 'settings';
 
@@ -84,6 +86,8 @@ export const getCommentSubtype = (
     return null;
   }
   const kind = record.metadata['commentKind'];
+  if (record.metadata['isReply'] === true) return 'reply';
+  if (record.metadata['isComment'] === true || typeof record.metadata['parentPostId'] === 'string') return 'article_comment';
   if (kind === 'reply' || kind === 'article_comment' || kind === 'stock_comment') {
     return kind;
   }
@@ -212,22 +216,16 @@ export const getRelatedArticleComments = (
   article: FinancialRecord,
   allRecords: readonly FinancialRecord[],
 ): readonly FinancialRecord[] => {
-  if (article.type !== 'news' || !article.externalId) {
-    return [];
-  }
-  const targetArticleId = article.externalId;
+  const root = getRelatedRecordRoot(article);
+  if (!root) return [];
   return allRecords
     .filter((record) => {
       if (record.sourceId !== article.sourceId || record.type !== 'comment') {
         return false;
       }
-      return record.metadata['articleExternalId'] === targetArticleId;
+      return matchesRelatedRecordRoot(record, root);
     })
-    .sort((left, right) => {
-      const leftMs = Date.parse(left.publishedAt ?? left.firstCollectedAt);
-      const rightMs = Date.parse(right.publishedAt ?? right.firstCollectedAt);
-      return leftMs - rightMs;
-    });
+    .sort(compareRecordsByPublication);
 };
 
 export const computeRecordBreakdown = (
@@ -287,6 +285,7 @@ export const getContentTypeLabel = (type: string): string => {
     news: 'Tin tức',
     post: 'Bài viết',
     comment: 'Bình luận',
+    message: 'Tin nhắn',
     announcement: 'Công bố',
     video: 'Video',
     market_data: 'Dữ liệu thị trường',
@@ -302,6 +301,11 @@ export const getStatusLabel = (status: string): string => {
     paused: 'Tạm dừng',
     stopped: 'Đã dừng',
     waiting: 'Đang chờ',
+    waiting_for_page: 'Chờ mở trang',
+    dom_configured: 'DOM đã cấu hình',
+    not_configured: 'Chưa cấu hình',
+    verification_pending: 'Chờ xác minh',
+    not_connected: 'Chưa kết nối',
     rate_limited: 'Giới hạn tần suất',
     unavailable: 'Không khả dụng',
     permission_required: 'Cần cấp quyền',
@@ -345,6 +349,10 @@ export const getStatusTone = (
   if (
     status === 'paused' ||
     status === 'waiting' ||
+    status === 'waiting_for_page' ||
+    status === 'not_configured' ||
+    status === 'verification_pending' ||
+    status === 'not_connected' ||
     status === 'rate_limited' ||
     status === 'pending' ||
     status === 'permission_required' ||
@@ -462,7 +470,7 @@ export const filterAndSortRecords = (
       ) {
         return false;
       }
-      const timestampIso = record.publishedAt ?? record.firstCollectedAt;
+      const timestampIso = record.firstCollectedAt;
       if (options.timeRange === 'today' && !isTodayIso(timestampIso)) {
         return false;
       }
@@ -480,11 +488,7 @@ export const filterAndSortRecords = (
       }
       return true;
     })
-    .sort((left, right) => {
-      const leftMs = Date.parse(left.publishedAt ?? left.firstCollectedAt);
-      const rightMs = Date.parse(right.publishedAt ?? right.firstCollectedAt);
-      return rightMs - leftMs;
-    });
+    .sort(compareRecordsByPublication);
 };
 
 export const computeRealRecordCount = (

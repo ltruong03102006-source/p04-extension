@@ -84,7 +84,7 @@ describe('Phase 9.6 Zalo group collection foundation', () => {
     ).toBeNull();
   });
 
-  it('rejects unverified groups before persistence', async () => {
+  it('persists messages for explicitly authorized group targets', async () => {
     expect(ZALO_SOCIAL_CAPABILITIES.recordTypes).toEqual(['message']);
 
     const db = new FinancialCollectorDatabase(`test-zalo-${(dbSeq += 1)}`);
@@ -169,11 +169,11 @@ describe('Phase 9.6 Zalo group collection foundation', () => {
       'dom',
       COLLECTED_AT,
     );
-    expect(res.insertedCount).toBe(0);
-    expect(res.rejectedCount).toBe(3);
+    expect(res.insertedCount).toBe(3);
+    expect(res.rejectedCount).toBe(0);
 
     const repo = new DexieFinancialRecordRepository(db);
-    expect(await repo.count('zalo')).toBe(0);
+    expect(await repo.count('zalo')).toBe(3);
   });
 
   it('keeps Zalo scope unverified by default and rejects untrusted senders', async () => {
@@ -224,7 +224,7 @@ describe('Phase 9.6 Zalo group collection foundation', () => {
       data: {
         enabled: true,
         officialApiStatus: 'unavailable',
-        domParserStatus: 'unverified',
+        domParserStatus: 'available',
         recordCount: 0,
       },
     });

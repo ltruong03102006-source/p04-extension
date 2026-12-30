@@ -1,21 +1,35 @@
 import { useState } from 'react';
+import { requestDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
 import type { StructuredError } from '@/core/errors';
 import {
   getZaloStatus,
+  discoverZaloGroups,
   removeZaloTarget,
+  setZaloEnabled,
   upsertZaloTarget,
 } from '@/infrastructure/browser/zalo-client';
 import type { ZaloStatusData } from '@/infrastructure/messaging';
 import { formatDateTime } from '../models/ui-models';
+import { getZaloSourceStatus } from '../models/social-source-status';
 import { ErrorBanner, StatusPill } from './ui-primitives';
 
-export const ZaloSourcePanel = () => {
-  const [status, setStatus] = useState<ZaloStatusData | null>(null);
+export const ZaloSourcePanel = ({
+  sourceState,
+  liveStatus,
+}: {
+  readonly liveStatus?: ZaloStatusData | null | undefined;
+  readonly sourceState?: { readonly enabled: boolean; readonly status: string } | undefined;
+}) => {
+  const [localStatus, setStatus] = useState<ZaloStatusData | null>(null);
+  const status = liveStatus ?? localStatus;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<StructuredError | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
   const [targetName, setTargetName] = useState('');
   const [targetId, setTargetId] = useState('');
+  const [discoveredGroups,setDiscoveredGroups]=useState<readonly string[]>([]);
+  const configuredEnabled = status?.enabled ?? sourceState?.enabled;
+  const isEnabled = configuredEnabled ?? true;
 
   const refreshStatus = async (): Promise<void> => {
     setBusy(true);
@@ -26,7 +40,17 @@ export const ZaloSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
+  };
+
+  const handleDiscover=async():Promise<void>=>{
+    setBusy(true);setError(null);setInfoText(null);
+    const result=await discoverZaloGroups();
+    setBusy(false);
+    if(!result.ok){setError(result.error);return;}
+    setDiscoveredGroups(result.data.containerIds);
+    if(result.data.containerIds.length===1){setTargetId(result.data.containerIds[0]??'');}
+    setInfoText(result.data.containerIds.length>0?'Đã nhận diện ID nhóm đang mở. Kiểm tra đúng nhóm và nhập tên, sau đó bấm Thêm nhóm để cấp quyền.':'Chưa nhận diện được nhóm đang mở. Mở đúng nhóm trên Zalo Web rồi thử lại.');
   };
 
   const handleAddTarget = async (): Promise<void> => {
@@ -46,10 +70,10 @@ export const ZaloSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
     setTargetId('');
     setTargetName('');
-    setInfoText('Đã thêm nhóm vào danh sách cấu hình, chờ xác minh danh tính trước khi thu thập.');
+    setInfoText('Group added. Open it in Zalo Web to collect loaded messages.');
   };
 
   const handleRemoveTarget = async (containerId: string): Promise<void> => {
@@ -61,7 +85,19 @@ export const ZaloSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
+  };
+
+  const handleSetEnabled = async (enabled: boolean): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    const res = await setZaloEnabled(enabled);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   return (
@@ -83,13 +119,13 @@ export const ZaloSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status={status?.enabled === false ? "disabled" : "waiting"} />
+        <StatusPill status={status ? getZaloSourceStatus(status, sourceState?.status === 'paused' ? 'paused' : null) : sourceState?.status ?? 'not_configured'} />
       </div>
 
       <dl className="kv-grid">
         <div className="kv-item">
           <dt>DOM Parser</dt>
-          <dd>Chưa xác minh danh tính nhóm và tin nhắn</dd>
+          <dd>{status?.domParserStatus === 'available' ? 'Ready for groups you add' : 'Checking'}</dd>
         </div>
         <div className="kv-item">
           <dt>Official OA API</dt>
@@ -101,11 +137,12 @@ export const ZaloSourcePanel = () => {
         </div>
       </dl>
 
-      <p className="row-sub">Chế độ chẩn đoán: chưa lưu tin nhắn Zalo vào cơ sở dữ liệu.</p>
+      <p className="row-sub">Tự quét tin nhắn đã tải trong nhóm Zalo được cấp quyền, không đọc hội thoại cá nhân hoặc nhóm chưa được duyệt.</p>
       {error && <ErrorBanner code={error.code} message={error.message} />}
       {infoText && <p className="row-sub">{infoText}</p>}
 
       <div className="action-row">
+        <button type="button" className="btn btn-secondary" disabled={busy || configuredEnabled === undefined} onClick={() => { void handleSetEnabled(!isEnabled); }}>{isEnabled ? 'Tắt nguồn' : 'Bật nguồn'}</button>
         <button
           type="button"
           className="btn btn-secondary"
@@ -128,6 +165,11 @@ export const ZaloSourcePanel = () => {
 
       <div className="field-group">
         <span className="field-label">Thêm nhóm Zalo được phép</span>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={()=>{void handleDiscover();}}>Nhận diện nhóm đang mở</button>
+        {discoveredGroups.length>1 && <select className="select" aria-label="Nhóm Zalo đang mở" value={targetId} onChange={event=>setTargetId(event.target.value)}>
+          <option value="">Chọn ID nhóm đang mở</option>
+          {discoveredGroups.map(id=><option key={id} value={id}>{id}</option>)}
+        </select>}
         <input
           type="text"
           className="input"

@@ -27,6 +27,29 @@ export const socialDomEventMessageSchema = z
 
 export type SocialDomEventMessage = z.infer<typeof socialDomEventMessageSchema>;
 
+export const telegramScopeRequestSchema=z.object({type:z.literal('social.telegram_scope'),pageUrl:safeHttpUrlSchema}).strict();
+export const telegramScopeResponseSchema=z.object({ok:z.literal(true),scope:z.discriminatedUnion('containerType',[
+  z.object({containerId:z.string().min(1),containerType:z.literal('group'),displayName:z.string().min(1)}).strict(),
+  z.object({containerId:z.string().min(1),containerType:z.literal('channel'),displayName:z.string().min(1)}).strict(),
+  z.object({containerId:z.string().min(1),containerType:z.literal('thread'),parentContainerId:z.string().min(1),parentExternalId:z.string().min(1),displayName:z.string().min(1)}).strict(),
+])}).strict();
+export type TelegramDomScope=z.infer<typeof telegramScopeResponseSchema>['scope'];
+
+export const facebookScopeRequestSchema=z.object({type:z.literal('social.facebook_scope'),pageUrl:safeHttpUrlSchema}).strict();
+export const facebookScopeResponseSchema=z.object({ok:z.literal(true),scope:z.object({status:z.literal('verified'),containerId:z.string().min(1),containerType:z.enum(['group','page']),displayName:z.string().min(1)}).strict()}).strict();
+export const zaloScopeRequestSchema=z.object({type:z.literal('social.zalo_scope'),pageUrl:safeHttpUrlSchema,containerId:z.string().regex(/^g\d+$/)}).strict();
+export const zaloScopeResponseSchema=z.object({ok:z.literal(true),scope:z.object({containerId:z.string().regex(/^g\d+$/),displayName:z.string().min(1)}).strict()}).strict();
+export const zaloProbeRequestSchema=z.object({type:z.literal('social.zalo_probe')}).strict();
+export const zaloProbeResponseSchema=z.object({ok:z.literal(true),containerId:z.string().regex(/^g\d+$/)}).strict();
+
+export const socialScanRequestedMessageSchema = z
+  .object({
+    type: z.literal('social.scan_requested'),
+    source: socialSourceIdSchema,
+    containerIds: z.array(z.string().min(1)).min(1).max(100),
+  })
+  .strict();
+
 export const socialDomEventAckSchema = z
   .object({
     receivedCount: z.number().int().nonnegative(),

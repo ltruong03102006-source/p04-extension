@@ -2,8 +2,8 @@ import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { TelegramBotClient, TelegramSourceAdapter } from '@/collectors/adapters/telegram';
 import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
 import { isoUtcTimestampSchema } from '@/core/validation';
-import type { CollectionTrigger } from '@/collectors/policies';
-import { TELEGRAM_LAST_SUCCESS_KEY, TelegramRuntime, normalizeTelegramPublicUsername, telegramAuthorizedTargets, verifyTelegramPublicPeer } from './telegram-runtime';
+import { COLLECTION_DESIRED_STATE_KEY, desiredCollectionStateSchema, type CollectionTrigger } from '@/collectors/policies';
+import { TELEGRAM_LAST_SUCCESS_KEY, TELEGRAM_NEXT_POLL_KEY, TelegramRuntime, normalizeTelegramPublicUsername, telegramAuthorizedTargets, verifyTelegramPublicPeer } from './telegram-runtime';
 import {
   createStructuredError,
   structuredErrorSchema,
@@ -54,6 +54,7 @@ export interface TelegramHandlerDeps {
   readonly publicFetch?: typeof fetch;
   readonly hasHostPermission?: (origin: string) => Promise<boolean>;
   readonly reconcileSchedule?: () => Promise<unknown>;
+  readonly requestImmediateDomCollection?: (containerIds: readonly string[]) => Promise<void>;
 }
 
 const mapErrorToConnectionState = (
@@ -111,7 +112,17 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
 
   const setEnabled = async (enabled: boolean): Promise<void> => {
     const config = await loadConfig();
+    if (enabled) {
+      await deps.settingsRepository.set(TELEGRAM_NEXT_POLL_KEY, now());
+    }
     await saveConfig({ ...config, enabled });
+    if (enabled) {
+      const updated = await loadConfig();
+      const domTargets = updated.targets.filter((target) =>
+        target.enabled && target.scopeVerified && target.permissionStatus === 'authorized' && target.preferredMethod === 'dom',
+      );
+      await deps.requestImmediateDomCollection?.(domTargets.map((target) => target.containerId));
+    }
   };
 
   const buildStatus = async (): Promise<TelegramStatusData> => {
@@ -301,6 +312,18 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
             containerId = await verifyTelegramPublicPeer(deps.client, publicUsername);
           }
           const config = await loadConfig();
+          const isThread = message.payload.containerType === 'thread';
+          const parentContainerId = message.payload.parentContainerId?.trim();
+          const parentExternalId = message.payload.parentExternalId?.trim();
+          if (isThread && (
+            message.payload.preferredMethod !== 'dom' ||
+            !/^-\d+_[1-9]\d*$/.test(containerId) ||
+            !parentContainerId || !/^-\d+$/.test(parentContainerId) ||
+            !parentExternalId || !/^[1-9]\d*$/.test(parentExternalId) ||
+            !config.targets.some((target) => target.containerId === parentContainerId && target.containerType === 'channel' && target.enabled && target.scopeVerified && target.permissionStatus === 'authorized' && target.preferredMethod === 'dom')
+          )) {
+            throw createStructuredError({ code: 'TELEGRAM_DISCUSSION_SCOPE_UNVERIFIED', category: 'PERMISSION_DENIED', message: 'A discussion thread requires an exact group/thread ID and original post ID in an already authorized DOM channel.', sourceId: 'telegram', retryable: false });
+          }
           const existing = config.targets.find(
             (target) => target.containerId === containerId,
           );
@@ -316,6 +339,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
             enabled: message.payload.enabled,
             scopeVerified: true,
             preferredMethod: message.payload.preferredMethod,
+            ...(isThread && parentContainerId && parentExternalId ? { parentContainerId, parentExternalId } : {}),
             permissionStatus,
             collectionStatus: message.payload.enabled
               ? permissionStatus === 'authorized'
@@ -333,6 +357,9 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
               target,
             ],
           });
+          if (config.enabled && target.enabled && target.preferredMethod === 'dom') {
+            await deps.requestImmediateDomCollection?.([containerId]);
+          }
           return createSuccessResponse(await buildStatus());
         }
 
@@ -349,10 +376,21 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
         }
 
         case 'telegram.run_now': {
+          const config=await loadConfig();
+          const domTargets=telegramAuthorizedTargets(config).filter(t=>t.enabled&&t.scopeVerified&&t.permissionStatus==='authorized'&&t.preferredMethod==='dom');
+          const hasPolling=telegramAuthorizedTargets(config).some(t=>t.enabled&&t.scopeVerified&&t.permissionStatus==='authorized'&&t.preferredMethod!=='dom');
+          let domScanRequested=false;
+          if(domTargets.length&&deps.requestImmediateDomCollection&&await deps.settingsRepository.getOrDefault(COLLECTION_DESIRED_STATE_KEY,desiredCollectionStateSchema,'running')==='running'){
+            await deps.requestImmediateDomCollection(domTargets.map(t=>t.containerId));domScanRequested=true;
+            if(!hasPolling||!await deps.tokenStore.hasToken()){
+              lastError=null;await deps.reconcileSchedule?.();
+              return createSuccessResponse({receivedCount:0,acceptedCount:0,rejectedCount:0,quarantinedCount:0,fetchedUpdates:0,skippedUpdates:0,insertedCount:0,updatedCount:0,unchangedCount:0,failedCount:0,checkpointCommitted:false,domScanRequested:true});
+            }
+          }
           const outcome = await runtime.run();
           lastError = outcome.error;
           await deps.reconcileSchedule?.();
-          return createSuccessResponse(outcome.result);
+          return createSuccessResponse({...outcome.result,domScanRequested});
         }
       }
     } catch (error) {

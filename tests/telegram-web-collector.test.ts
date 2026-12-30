@@ -5,6 +5,7 @@ import {
   TelegramWebBatchBuffer,
   TelegramWebDomCollector,
   isTelegramWebUrl,
+  selectLatestTelegramWebItems,
   normalizeTelegramUpdate,
   normalizeTelegramWebItem,
   resolveCanonicalTelegramChatId,
@@ -29,6 +30,12 @@ import {
 let dbSeq = 0;
 
 describe('Phase 9.3 Telegram Web DOM collection infrastructure', () => {
+  it('selects the newest visible items first for bounded realtime batches', () => {
+    const items = Array.from({ length: 40 }, (_, index) => index + 1);
+    expect(selectLatestTelegramWebItems(items)).toEqual(items.slice(-25));
+    expect(selectLatestTelegramWebItems(items, 3)).toEqual([38, 39, 40]);
+  });
+
   const dbs: FinancialCollectorDatabase[] = [];
 
   afterEach(async () => {

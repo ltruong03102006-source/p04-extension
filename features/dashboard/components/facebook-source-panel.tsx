@@ -1,16 +1,26 @@
 import { useState } from 'react';
+import { requestDashboardRefresh } from '@/infrastructure/browser/live-record-refresh';
 import type { StructuredError } from '@/core/errors';
 import {
   getFacebookStatus,
   removeFacebookTarget,
+  setFacebookEnabled,
   upsertFacebookTarget,
 } from '@/infrastructure/browser/facebook-client';
 import type { FacebookStatusData } from '@/infrastructure/messaging';
 import { formatDateTime } from '../models/ui-models';
+import { getFacebookSourceStatus } from '../models/social-source-status';
 import { ErrorBanner, StatusPill } from './ui-primitives';
 
-export const FacebookSourcePanel = () => {
-  const [status, setStatus] = useState<FacebookStatusData | null>(null);
+export const FacebookSourcePanel = ({
+  sourceState,
+  liveStatus,
+}: {
+  readonly liveStatus?: FacebookStatusData | null | undefined;
+  readonly sourceState?: { readonly enabled: boolean; readonly status: string } | undefined;
+}) => {
+  const [localStatus, setStatus] = useState<FacebookStatusData | null>(null);
+  const status = liveStatus ?? localStatus;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<StructuredError | null>(null);
   const [infoText, setInfoText] = useState<string | null>(null);
@@ -18,6 +28,8 @@ export const FacebookSourcePanel = () => {
   const [targetName, setTargetName] = useState('');
   const [targetId, setTargetId] = useState('');
   const [targetType, setTargetType] = useState<'page' | 'group'>('group');
+  const configuredEnabled = status?.enabled ?? sourceState?.enabled;
+  const isEnabled = configuredEnabled ?? true;
 
   const refreshStatus = async (): Promise<void> => {
     setBusy(true);
@@ -28,7 +40,7 @@ export const FacebookSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   const handleAddTarget = async (): Promise<void> => {
@@ -49,7 +61,7 @@ export const FacebookSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
     setTargetId('');
     setTargetName('');
     setInfoText(
@@ -66,7 +78,19 @@ export const FacebookSourcePanel = () => {
       setError(res.error);
       return;
     }
-    setStatus(res.data);
+    setStatus(res.data); requestDashboardRefresh();
+  };
+
+  const handleSetEnabled = async (enabled: boolean): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    const res = await setFacebookEnabled(enabled);
+    setBusy(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setStatus(res.data); requestDashboardRefresh();
   };
 
   return (
@@ -88,7 +112,7 @@ export const FacebookSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status="ready" />
+        <StatusPill status={status ? getFacebookSourceStatus(status, sourceState?.status === 'paused' ? 'paused' : null) : sourceState?.status ?? 'not_configured'} />
       </div>
 
       <dl className="kv-grid">
@@ -110,6 +134,7 @@ export const FacebookSourcePanel = () => {
       {infoText && <p className="row-sub">{infoText}</p>}
 
       <div className="action-row">
+        <button type="button" className="btn btn-secondary" disabled={busy || configuredEnabled === undefined} onClick={() => { void handleSetEnabled(!isEnabled); }}>{isEnabled ? 'Tắt nguồn' : 'Bật nguồn'}</button>
         <button
           type="button"
           className="btn btn-secondary"

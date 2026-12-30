@@ -85,6 +85,20 @@ export const inspectSocialContent = (record:Pick<SocialRecord,'content'|'metadat
   return reasons;
 };
 
+export const isLinkedDiscussionParent = (record: SocialRecord): boolean => {
+  const relatedContainerId = record.metadata['relatedContainerId'];
+  const relatedPostId = record.metadata['relatedPostId'];
+  const threadId = record.metadata['threadId'];
+  const discussionPeerId = record.metadata['discussionPeerId'];
+  return record.source === 'telegram' && record.collectionMethod === 'dom' && record.type === 'comment' &&
+    typeof discussionPeerId === 'string' && /^-\d+$/.test(discussionPeerId) &&
+    typeof threadId === 'string' && /^[1-9]\d*$/.test(threadId) && record.containerId === discussionPeerId + '_' + threadId &&
+    typeof relatedContainerId === 'string' && /^-\d+$/.test(relatedContainerId) &&
+    typeof relatedPostId === 'string' && /^[1-9]\d*$/.test(relatedPostId) &&
+    record.rootId === relatedPostId &&
+    record.parentId === buildSocialStableKey({source:'telegram',type:'post',containerId:relatedContainerId,externalId:relatedPostId,sourceUrl:null});
+};
+
 export class SocialDataQualityGate {
   evaluate(candidate: unknown, context: SocialQualityContext): SocialQualityResult {
     const parsed = socialRecordSchema.safeParse(candidate);
@@ -117,14 +131,14 @@ export class SocialDataQualityGate {
         const prefix = `${record.source}:${parentType}:${record.containerId}:`;
         if (
           record.parentId === record.id ||
-          !record.parentId.startsWith(prefix)
+          (!record.parentId.startsWith(prefix) && !isLinkedDiscussionParent(record))
         ) {
           reasons.push('PARENT_MISMATCH');
           decision = 'rejected';
         } else if (
           (parentType !== 'post' && parentType !== 'comment' && parentType !== 'message') ||
-          visibleText(record.parentId.slice(prefix.length)).length === 0 ||
-          record.parentId.slice(prefix.length) === 'unresolved'
+          (!isLinkedDiscussionParent(record) && (visibleText(record.parentId.slice(prefix.length)).length === 0 ||
+          record.parentId.slice(prefix.length) === 'unresolved'))
         ) {
           reasons.push('UNVERIFIED_PARENT');
           if (decision !== 'rejected') decision = 'quarantined';

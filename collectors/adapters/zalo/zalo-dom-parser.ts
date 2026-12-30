@@ -1,4 +1,4 @@
-import type { ZaloSelectorConfig } from './zalo-parser';
+import { normalizeZaloGroupMessage, ZALO_SOURCE_ID, type ZaloSelectorConfig } from './zalo-parser';
 import type { SocialRecord } from '@/core/contracts';
 
 export const ZALO_VERIFIED_SELECTORS: ZaloSelectorConfig = {
@@ -42,17 +42,17 @@ export interface ZaloDomMessageCandidate {
   readonly rawSendTime: string | null;
   readonly publishedAt: string | null;
   readonly hasReaction: boolean;
-  readonly identityConfidence: 'unverified';
+  readonly identityConfidence: 'high' | 'unverified';
 }
 
 export interface ZaloDomScanResult {
   readonly activeConversationSelected: boolean;
   readonly conversationType: 'group' | 'private' | 'unknown';
-  readonly diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED';
+  readonly diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED' | null;
   readonly groupId: string | null;
   readonly groupName: string | null;
-  readonly isGroupVerified: false;
-  readonly persistenceAllowed: false;
+  readonly isGroupVerified: boolean;
+  readonly persistenceAllowed: boolean;
   readonly candidates: readonly ZaloDomMessageCandidate[];
   readonly unresolvedIdentityCount: number;
   readonly skippedEmptyCount: number;
@@ -164,6 +164,11 @@ export const scanZaloMessageView = (
       : allContainers;
 
   const seenIds = new Set<string>();
+  const isVerifiedGroup = /^g\d+$/.test(conversation.conversationId ?? '');
+  const selectedConversation = root.querySelector(
+    ZALO_VERIFIED_SELECTORS.conversationHeader,
+  );
+  const groupName = isVerifiedGroup ? selectedConversation?.textContent?.trim() || null : null;
   const candidates: ZaloDomMessageCandidate[] = [];
   let unresolvedIdentityCount = 0;
   let skippedEmptyCount = 0;
@@ -200,18 +205,18 @@ export const scanZaloMessageView = (
       rawSendTime,
       publishedAt: null,
       hasReaction,
-      identityConfidence: 'unverified',
+      identityConfidence: isVerifiedGroup && externalMessageId ? 'high' : 'unverified',
     });
   }
 
   return {
     activeConversationSelected: conversation.activeConversationSelected,
-    conversationType: 'unknown',
-    diagnosticReason: 'ZALO_GROUP_IDENTITY_UNVERIFIED',
+    conversationType: isVerifiedGroup ? 'group' : conversation.activeConversationSelected ? 'private' : 'unknown',
+    diagnosticReason: isVerifiedGroup ? null : 'ZALO_GROUP_IDENTITY_UNVERIFIED',
     groupId: conversation.conversationId,
-    groupName: null,
-    isGroupVerified: false,
-    persistenceAllowed: false,
+    groupName,
+    isGroupVerified: isVerifiedGroup,
+    persistenceAllowed: isVerifiedGroup,
     candidates,
     unresolvedIdentityCount,
     skippedEmptyCount,
@@ -219,8 +224,23 @@ export const scanZaloMessageView = (
 };
 
 export const normalizeZaloDomCandidate = (
-  _candidate: ZaloDomMessageCandidate,
-  _groupId: string | null,
-  _groupName: string | null,
-  _collectedAt: string,
-): SocialRecord | null => null;
+  candidate: ZaloDomMessageCandidate,
+  groupId: string | null,
+  groupName: string | null,
+  collectedAt: string,
+): SocialRecord | null => {
+  if (!groupId || !/^g\d+$/.test(groupId) || candidate.identityConfidence !== 'high') {
+    return null;
+  }
+  return normalizeZaloGroupMessage({
+    externalMessageId: candidate.externalMessageId,
+    groupId,
+    groupName,
+    content: candidate.content,
+    publishedAt: candidate.publishedAt,
+    updatedAt: null,
+    replyToMessageId: null,
+    sharedLinks: [],
+    hasMedia: false,
+  }, { collectedAt, selectorProfile: `${ZALO_SOURCE_ID}-web-v2` });
+};

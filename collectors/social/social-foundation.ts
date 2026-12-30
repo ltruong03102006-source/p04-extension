@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasTelegramDomEvidence, TELEGRAM_DOM_PROVENANCE_VERSION } from '@/core/contracts/telegram-provenance';
 import {
   authorizedSocialTargetSchema,
   SOCIAL_INGESTION_VERIFICATION_VERSION,
@@ -60,7 +61,7 @@ export const selectSocialCollectionMethod = (
       reason: 'target_disabled',
     };
   }
-  if (!target.scopeVerified || target.source === 'zalo') {
+  if (!target.scopeVerified) {
     return { method: null, reason: 'scope_not_verified' };
   }
   if (target.permissionStatus === 'access_restricted') {
@@ -158,8 +159,7 @@ export class AuthorizedSocialTargetRegistry {
       !target ||
       !target.enabled ||
       target.permissionStatus !== 'authorized' ||
-      target.scopeVerified !== true ||
-      source === 'zalo'
+      target.scopeVerified !== true
     ) {
       return false;
     }
@@ -418,7 +418,7 @@ export class BoundedSocialEventIngestor {
             sourceUpdatedAt: event.updatedAt,
             revision: event.updatedAt,
           },
-          { identityScope: event.containerId },
+          { identityScope: event.containerId, includeCurrentRecord: event.source === 'telegram' && event.collectionMethod === 'dom' },
         );
         if (lookup.status === 'identity-conflict') {
           if (!this.options.quarantine) {
@@ -437,6 +437,11 @@ export class BoundedSocialEventIngestor {
           acceptedCount -= 1;
           continue;
         }
+        const prior = lookup.currentRecord;
+        const preserveDate = event.source === 'telegram' && event.collectionMethod === 'dom' && prior && prior.publishedAt &&
+          hasTelegramDomEvidence(prior) && (prior.metadata['publishedAtPrecision'] === 'minute' || prior.metadata['publishedAtPrecision'] === 'second') &&
+          (financialRecord.publishedAt === null || (event.metadata['publishedAtPrecision'] === 'minute' &&
+            prior.metadata['publishedAtPrecision'] === 'second' && prior.publishedAt.slice(0,16) === financialRecord.publishedAt.slice(0,16)));
         const outcome = await this.options.persistence.persist({
           sourceId: financialRecord.sourceId,
           type: financialRecord.type,
@@ -448,12 +453,17 @@ export class BoundedSocialEventIngestor {
           canonicalUrl: financialRecord.canonicalUrl,
           author: financialRecord.author,
           parentId: financialRecord.parentId,
-          publishedAt: financialRecord.publishedAt,
+          publishedAt: preserveDate ? prior.publishedAt : financialRecord.publishedAt,
           sourceUpdatedAt: financialRecord.sourceUpdatedAt,
           collectedAt,
-          stableContentMetadata: { socialVerificationVersion: SOCIAL_INGESTION_VERIFICATION_VERSION },
+          stableContentMetadata: {
+            socialVerificationVersion: SOCIAL_INGESTION_VERIFICATION_VERSION,
+            ...(event.source === 'telegram' && event.collectionMethod === 'dom' && hasTelegramDomEvidence(financialRecord)
+              ? { telegramDomEvidenceRevision: TELEGRAM_DOM_PROVENANCE_VERSION } : {}),
+          },
           metadata: {
             ...financialRecord.metadata,
+            ...(preserveDate ? {publishedAtPrecision:prior.metadata['publishedAtPrecision'] ?? null} : {}),
             socialVerificationVersion: SOCIAL_INGESTION_VERIFICATION_VERSION,
             socialQualityDecision: 'accepted',
             socialQualityPolicyVersion: quality.policyVersion,

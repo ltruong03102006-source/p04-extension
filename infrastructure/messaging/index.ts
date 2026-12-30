@@ -80,6 +80,7 @@ export {
   SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE,
   socialDomEventAckSchema,
   socialDomEventMessageSchema,
+  socialScanRequestedMessageSchema,
   type SocialDomEventAck,
   type SocialDomEventMessage,
 } from './social-events';
@@ -109,6 +110,8 @@ export {
 } from './facebook-messages';
 export {
   zaloConfigPersistedSchema,
+  zaloDiscoveredGroupsSchema,
+  type ZaloDiscoveredGroups,
   zaloRuntimeMessageSchema,
   zaloStatusDataSchema,
   type ZaloConfigPersisted,

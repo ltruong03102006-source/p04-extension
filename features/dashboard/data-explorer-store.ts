@@ -67,7 +67,7 @@ export const createDataExplorerStore = (deps: StoreDeps) => {
         offset,limit:DATA_PAGE_SIZE,order:'published_desc',excludeMock:true,verifiedOnly:query.verifiedOnly,
         ...(query.sourceId !== 'all' ? {sourceId:query.sourceId} : {}),
         ...(contentType !== undefined ? {contentType} : {}),
-        ...(query.sourceId === 'telegram' && query.containerId ? {containerId:query.containerId} : {}),
+        ...(query.containerId ? {containerId:query.containerId} : {}),
       });
       if (version !== sequence) return;
       if (!response.ok) { failure = response.error; break; }

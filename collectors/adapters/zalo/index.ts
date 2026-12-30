@@ -31,6 +31,7 @@ export {
   ZALO_VERIFIED_SELECTORS,
   normalizeZaloDomCandidate,
   resolveActiveZaloConversation,
+  resolveZaloMessageViewOwner,
   scanZaloMessageView,
   type ZaloDomElementLike,
   type ZaloDomMessageCandidate,

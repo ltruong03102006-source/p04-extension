@@ -50,7 +50,7 @@ export const ZaloSourcePanel = ({
     if(!result.ok){setError(result.error);return;}
     setDiscoveredGroups(result.data.containerIds);
     if(result.data.containerIds.length===1){setTargetId(result.data.containerIds[0]??'');}
-    setInfoText(result.data.containerIds.length>0?'Đã nhận diện ID nhóm đang mở. Kiểm tra đúng nhóm và nhập tên, sau đó bấm Thêm nhóm để cấp quyền.':'Chưa nhận diện được nhóm đang mở. Mở đúng nhóm trên Zalo Web rồi thử lại.');
+    setInfoText(result.data.containerIds.length>0?'Đã nhận diện ID nhóm đang chọn. Kiểm tra đúng nhóm, nhập tên rồi cấp quyền. Chỉ lưu khi khung tin nhắn xác minh trùng ID.':'Chưa nhận diện được nhóm đang mở. Mở đúng nhóm trên Zalo Web rồi thử lại.');
   };
 
   const handleAddTarget = async (): Promise<void> => {
@@ -125,7 +125,7 @@ export const ZaloSourcePanel = ({
       <dl className="kv-grid">
         <div className="kv-item">
           <dt>DOM Parser</dt>
-          <dd>{status?.domParserStatus === 'available' ? 'Ready for groups you add' : 'Checking'}</dd>
+          <dd>{status?.domParserStatus === 'available' ? 'Chờ xác minh khung tin nhắn của nhóm đã cấp quyền' : 'Đang kiểm tra'}</dd>
         </div>
         <div className="kv-item">
           <dt>Official OA API</dt>
@@ -137,7 +137,7 @@ export const ZaloSourcePanel = ({
         </div>
       </dl>
 
-      <p className="row-sub">Tự quét tin nhắn đã tải trong nhóm Zalo được cấp quyền, không đọc hội thoại cá nhân hoặc nhóm chưa được duyệt.</p>
+      <p className="row-sub">Tự quét tin nhắn đã tải khi khung tin nhắn và nhóm được cấp quyền khớp ID; không đọc hội thoại cá nhân hoặc nhóm chưa được duyệt.</p>
       {error && <ErrorBanner code={error.code} message={error.message} />}
       {infoText && <p className="row-sub">{infoText}</p>}
 

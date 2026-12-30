@@ -1,6 +1,8 @@
 import type { AuthorizedSocialTarget, SocialRecord, SocialSourceId } from '@/core/contracts';
 import { matchesTelegramWebMessage } from '@/core/contracts/telegram-provenance';
-import { extractFacebookPostIdFromUrl, matchesFacebookPermalinkScope, resolveFacebookScope } from '@/collectors/adapters/facebook';
+import { matchesFacebookPermalinkScope, resolveFacebookScope } from '@/collectors/adapters/facebook';
+import { parseFacebookPermalinkIdentity } from '@/core/contracts/facebook-provenance';
+import { hasZaloDomEvidence } from '@/core/contracts/zalo-provenance';
 import type { MessageSenderInfo } from '../messaging';
 import type { TelegramDomScope } from '../messaging/social-events';
 
@@ -8,7 +10,7 @@ interface SocialDomScopePayload {
   readonly source: SocialSourceId;
   readonly containerId: string;
   readonly pageUrl: string;
-  readonly events: readonly (Pick<SocialRecord, 'source' | 'containerId' | 'collectionMethod' | 'sourceUrl'> & Partial<Pick<SocialRecord,'type'|'externalId'>>)[];
+  readonly events: readonly (Pick<SocialRecord, 'source' | 'containerId' | 'collectionMethod' | 'sourceUrl'> & Partial<Pick<SocialRecord,'type'|'externalId'|'rootId'|'parentId'|'metadata'>>)[];
 }
 
 interface VerifiedDomScope {
@@ -101,7 +103,19 @@ const matchesEventIdentity=(event:SocialDomScopePayload['events'][number]):boole
   if(!event.externalId||!event.sourceUrl)return false;
   const url=parseUrl(event.sourceUrl);if(!url)return false;
   if(event.source==='telegram')return matchesTelegramWebMessage(event.containerId,event.externalId,event.sourceUrl);
-  if(event.source==='facebook')return event.type==='comment'?(url.searchParams.get('reply_comment_id')??url.searchParams.get('comment_id'))===event.externalId:extractFacebookPostIdFromUrl(url.href.split('?')[0]??url.href)===event.externalId;
+  if(event.source==='facebook'){
+    const identity=parseFacebookPermalinkIdentity(event.sourceUrl);
+    if(!identity||identity.containerId!==event.containerId||(identity.replyId??identity.commentId??identity.postId)!==event.externalId)return false;
+    const expectedType=identity.commentId?'comment':'post';
+    const expectedParent=identity.replyId?'facebook:comment:'+event.containerId+':'+identity.commentId:
+      identity.commentId?'facebook:post:'+event.containerId+':'+identity.postId:null;
+    return (event.type===undefined||event.type===expectedType)&&
+      (event.rootId===undefined||event.rootId===identity.postId)&&
+      (event.parentId===undefined||event.parentId===expectedParent)&&
+      (!event.metadata||(expectedType==='comment' ? event.metadata['parentPostId']===identity.postId&&
+        event.metadata['rootCommentId']===identity.commentId&&event.metadata['replyCommentId']===identity.replyId :
+        event.metadata['containerType']===identity.containerType));
+  }
   return true;
 };
 
@@ -114,7 +128,7 @@ export const verifySocialDomScope = (
   if (sender.id !== extensionId || !sender.tab) return null;
   const senderUrl = getCurrentSenderUrl(sender);
   const pageUrl = parseUrl(payload.pageUrl);
-  if (!senderUrl || !pageUrl) return null;
+  if (!senderUrl || !pageUrl || (payload.source==='facebook'&&senderUrl.href!==pageUrl.href)) return null;
   const threadScope = payload.source === 'telegram' && payload.containerId.includes('_');
   const actualScope = threadScope && telegramThreadKey(senderUrl) === payload.containerId
     ? { containerId:payload.containerId,containerType:'thread' as const }
@@ -130,7 +144,8 @@ export const verifySocialDomScope = (
         event.source === 'zalo' && event.containerId === payload.containerId &&
         event.collectionMethod === 'dom' && event.sourceUrl === null &&
         (event.type === undefined || event.type === 'message') &&
-        (event.externalId === undefined || (event.externalId !== null && event.externalId.trim().length > 0)),
+        (event.externalId === undefined || (event.externalId !== null && event.externalId.trim().length > 0)) &&
+        (!event.metadata || hasZaloDomEvidence({externalId:event.externalId??null,metadata:{...event.metadata,containerId:event.containerId}})),
       )
       ? { containerId: payload.containerId, containerType: 'group' }
       : null;

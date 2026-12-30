@@ -4,7 +4,7 @@ import {
   FACEBOOK_VERIFIED_CONTENT_SELECTORS,
 } from '@/collectors/adapters/facebook';
 import { readFacebookDomEvents } from '@/infrastructure/browser/facebook-dom-reader';
-import { SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE, facebookScopeResponseSchema, socialScanRequestedMessageSchema } from '@/infrastructure/messaging/social-events';
+import { SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE, facebookScopeResponseSchema, socialScanRequestedMessageSchema, socialDomEventAckSchema } from '@/infrastructure/messaging/social-events';
 
 const DEBOUNCE_MS = 1_500;
 const OBSERVED_CONTENT = `${FACEBOOK_VERIFIED_CONTENT_SELECTORS.join(',')}, [role="article"]`;
@@ -38,7 +38,7 @@ export default defineContentScript({
           observed.clear();
         }
         const collectedAt = new Date().toISOString();
-        const events = readFacebookDomEvents(document, scope, collectedAt, new Set(), SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE,record=>observed.get(record.id)===fingerprint(record),scope.displayName);
+        const events = readFacebookDomEvents(document, scope, collectedAt, new Set(), SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE,record=>observed.get(record.id)===fingerprint(record),scope.displayName,pageUrl);
         if (events.length === 0 || pageUrl !== window.location.href) return;
         const ack: unknown = await browser.runtime.sendMessage({
           type: 'social.dom_events',
@@ -50,7 +50,8 @@ export default defineContentScript({
             events,
           },
         });
-        if (ack !== null && typeof ack === 'object' && 'ok' in ack && ack.ok === true && pageUrl === window.location.href) {
+        const result=ack!==null&&typeof ack==='object'&&'ok' in ack&&ack.ok===true&&'data' in ack?socialDomEventAckSchema.safeParse(ack.data):null;
+        if (result?.success && result.data.receivedCount===events.length && result.data.failedCount===0 && pageUrl === window.location.href) {
           for (const event of events) observed.set(event.id,fingerprint(event));
           while(observed.size>1000){const first=observed.keys().next().value;if(first===undefined)break;observed.delete(first);}
           if(events.length===SOCIAL_DOM_MAX_EVENTS_PER_MESSAGE&&observed.size<1000) pendingScan=true;
@@ -114,6 +115,8 @@ export default defineContentScript({
         childList: true,
         characterData: true,
         subtree: true,
+        attributes: true,
+        attributeFilter: ['href','title','datetime','data-utime','aria-label','data-ad-preview','data-ad-comet-preview','data-virtualized'],
       });
       scheduleScan();
     }

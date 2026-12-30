@@ -6,15 +6,37 @@ import {
   matchesFacebookPermalinkScope,
   parseFacebookDomCandidate,
   parseFacebookDomComment,
+  parseFacebookTimestamp,
   type FacebookScopeResolution,
 } from '@/collectors/adapters/facebook';
 import type { SocialRecord } from '@/core/contracts';
+import { parseFacebookPermalinkIdentity } from '@/core/contracts/facebook-provenance';
 
 type VerifiedFacebookScope = Extract<FacebookScopeResolution, { status: 'verified' }>;
 
 const ARTICLE = '[role="article"]';
 const CONTENT = FACEBOOK_VERIFIED_CONTENT_SELECTORS.join(',');
 const UI_CONTROL = '[role="button"], [role="navigation"], [role="status"], button, nav';
+
+const timestampEvidence = (links:readonly Element[],collectedAt:string):string|null => {
+  const candidates=new Set<string>();
+  const now=Date.parse(collectedAt);
+  for(const link of links){
+    for(const node of [link,...Array.from(link.querySelectorAll('time[datetime],abbr[data-utime],[title],[aria-label]'))]){
+      const epoch=node.getAttribute('data-utime');
+      const unix=epoch&&/^\d{10}$/.test(epoch)?Number(epoch)*1000:null;
+      if(unix!==null&&unix<=now)candidates.add(new Date(unix).toISOString());
+      for(const attr of ['datetime','title','aria-label']){
+        const value=parseFacebookTimestamp(node.getAttribute(attr),now);
+        if(value&&Date.parse(value)<=now)candidates.add(value);
+      }
+    }
+    const value=parseFacebookTimestamp(link.textContent,now);
+    if(value&&Date.parse(value)<=now)candidates.add(value);
+  }
+  if(candidates.size!==1)return null;
+  return candidates.values().next().value??null;
+};
 
 const ownedElements = <T extends Element>(root: Element, selector: string): T[] => {
   const owner = root.closest(ARTICLE);
@@ -38,6 +60,7 @@ const readPost = (
   scope: VerifiedFacebookScope,
   containerName: string | null,
   collectedAt: string,
+  pageUrl?:string,
 ): SocialRecord | null => {
   const boundary = postBoundary(message);
   if (!boundary || message.closest(UI_CONTROL)) return null;
@@ -47,9 +70,15 @@ const readPost = (
     !isCommentPermalink(anchor.href) &&
     matchesFacebookPermalinkScope(anchor.href, scope.containerId, scope.containerType),
   );
-  if (links.length === 0) return null;
   const messages = dedupeElementsByIdentity(ownedElements(boundary, CONTENT));
-  const timestamp = links.find((anchor) => anchor.getAttribute('aria-label') || anchor.textContent?.trim());
+  const pageIdentity=parseFacebookPermalinkIdentity(pageUrl);
+  const modal=message.closest('[role="dialog"]');
+  const hasSingleDetail=modal
+    ? message.ownerDocument.querySelectorAll('[role="dialog"]').length===1&&modal.querySelectorAll(CONTENT).length===1
+    : message.ownerDocument.querySelectorAll(CONTENT).length===1;
+  const permalinkFallback=links.length===0&&pageIdentity&&pageIdentity.containerId===scope.containerId&&
+    pageIdentity.containerType===scope.containerType&&hasSingleDetail ? pageIdentity.postUrl:null;
+  if(links.length===0&&!permalinkFallback)return null;
   const media = ownedElements(boundary, 'img, video').some((node) =>
     message.contains(node) || (node.tagName.toLowerCase() === 'video' && !node.closest(UI_CONTROL)),
   );
@@ -59,8 +88,8 @@ const readPost = (
     containerType: scope.containerType,
     containerName,
     contentText,
-    candidateLinks: links.map((link) => link.href),
-    timestampText: timestamp?.getAttribute('aria-label') ?? timestamp?.textContent?.trim() ?? null,
+    candidateLinks: permalinkFallback?[permalinkFallback]:links.map((link) => link.href),
+    timestampText: timestampEvidence(links,collectedAt),
     messageElementCount: messages.length,
     isPlaceholder: contentText.length === 0 && !media,
     isVirtualizedBoundary: boundary.closest(`[${FACEBOOK_VIRTUALIZED_ATTR}]`) !== null,
@@ -99,6 +128,7 @@ const readComment = (
       commentPermalink: link.href,
       contentText,
       ariaLabel: article.getAttribute('aria-label'),
+      timestampText: timestampEvidence([link],collectedAt),
       collectedAt,
     });
     if (record) candidates.set(record.id, record);
@@ -114,6 +144,7 @@ export const readFacebookDomEvents = (
   maxBatchSize: number,
   alreadyObserved?:(record:SocialRecord)=>boolean,
   authorizedDisplayName?:string,
+  pageUrl?:string,
 ): readonly SocialRecord[] => {
   const events: SocialRecord[] = [];
   const seen = new Set<string>();
@@ -126,7 +157,7 @@ export const readFacebookDomEvents = (
   };
   for (const message of document.querySelectorAll(CONTENT)) {
     if (events.length >= maxBatchSize) break;
-    add(readPost(message, scope, containerName, collectedAt));
+    add(readPost(message, scope, containerName, collectedAt,pageUrl));
   }
   for (const article of document.querySelectorAll(ARTICLE)) {
     if (events.length >= maxBatchSize) break;

@@ -353,6 +353,7 @@ export interface FacebookDomCommentInput {
   readonly commentPermalink: string;
   readonly contentText: string | null;
   readonly ariaLabel: string | null;
+  readonly timestampText?: string | null;
   readonly collectedAt: string;
 }
 
@@ -375,6 +376,7 @@ export const parseFacebookDomComment = (
     return null;
   }
 
+  if(parsedUrl.searchParams.getAll('comment_id').length!==1||parsedUrl.searchParams.getAll('reply_comment_id').length>1)return null;
   const rootCommentId = parsedUrl.searchParams.get('comment_id')?.trim() || null;
   const replyCommentId =
     parsedUrl.searchParams.get('reply_comment_id')?.trim() || null;
@@ -386,6 +388,7 @@ export const parseFacebookDomComment = (
   const cleanPostUrl = parsedUrl.origin + parsedUrl.pathname;
   const parentPostId = extractFacebookPostIdFromUrl(cleanPostUrl);
   if (!parentPostId) return null;
+  if(replyCommentId!==null&&replyCommentId===rootCommentId)return null;
   const isReply = replyCommentId !== null && rootCommentId !== null;
   const commentUrl = new URL(cleanPostUrl);
   if (rootCommentId) commentUrl.searchParams.set('comment_id', rootCommentId);
@@ -418,7 +421,7 @@ export const parseFacebookDomComment = (
 
   const refNowMs = Date.parse(input.collectedAt);
   const parsedPublishedAt = parseFacebookTimestamp(
-    input.ariaLabel,
+    input.timestampText ?? input.ariaLabel,
     Number.isFinite(refNowMs) ? refNowMs : Date.now(),
   );
 
@@ -440,6 +443,7 @@ export const parseFacebookDomComment = (
     collectionMethod: 'dom',
     identityConfidence: 'high',
     metadata: {
+      containerType: input.containerType ?? null,
       isReply,
       commentKind: isReply ? 'reply' : 'article_comment',
       parentCommentExternalId: isReply ? rootCommentId : null,

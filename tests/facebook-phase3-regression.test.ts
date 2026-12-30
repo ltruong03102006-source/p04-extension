@@ -9,6 +9,8 @@ import {
 import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
 import { readFacebookDomEvents } from '@/infrastructure/browser/facebook-dom-reader';
 import { SocialDataQualityGate } from '@/collectors/social';
+import { getFacebookRecordLink,parseFacebookPermalinkIdentity } from '@/core/contracts/facebook-provenance';
+import { toFinancialRecordFromSocial,isVerifiedDeliveryRecord } from '@/core/contracts';
 
 const collectedAt = '2026-12-30T00:00:00.000Z';
 const pageUrl = 'https://www.facebook.com/groups/123';
@@ -114,6 +116,39 @@ describe('Phase 3 Facebook DOM and scope regression', () => {
       expect(parseFacebookTimestamp(timestamp, Date.parse(collectedAt))).toBeNull();
     },
   );
+
+  it('uses the actual detail URL as provenance only for a single matching post body',()=>{
+    const detail=postLink+'?comment_id=789';
+    const single=parseHTML('<html><body><div role="dialog"><div data-ad-preview="message">Visible detail</div></div></body></html>').document;
+    const events=readFacebookDomEvents(single,scope,collectedAt,new Set(),25,undefined,'Fixture',detail);
+    expect(events).toMatchObject([{externalId:'456',sourceUrl:postLink,content:'Visible detail'}]);
+    expect(readFacebookDomEvents(single,scope,collectedAt,new Set(),25,undefined,'Fixture',pageUrl)).toHaveLength(0);
+    const ambiguous=parseHTML('<div role="dialog"><div data-ad-preview="message">One</div><div data-ad-preview="message">Two</div></div>').document;
+    expect(readFacebookDomEvents(ambiguous,scope,collectedAt,new Set(),25,undefined,'Fixture',detail)).toHaveLength(0);
+  });
+
+  it('reads exact timestamps from owned time links, not a comment body or a relative time',()=>{
+    const events=scan('<div role="article"><a href="'+postLink+'"><time datetime="2026-12-29T18:00:00Z">2h</time></a><div data-ad-preview="message">Post</div><div role="article"><a href="'+commentLink+'" title="2026-12-29T19:35:00Z">1h</a><div dir="auto">Comment</div></div></div>');
+    expect(events.map(record=>record.publishedAt)).toEqual(['2026-12-29T18:00:00.000Z','2026-12-29T19:35:00.000Z']);
+  });
+
+  it('stores a verified exact comment link, rejects wrong root or parent and rejects duplicate query IDs',()=>{
+    const events=scan('<div role="article"><a href="'+commentLink+'">time</a><div dir="auto">Comment</div></div>');
+    const event=events[0];
+    if(!event)throw new Error('Missing comment');
+    const record=toFinancialRecordFromSocial(event);
+    expect(record.canonicalUrl).toBe(commentLink);
+    expect(getFacebookRecordLink(record)).toMatchObject({postUrl:postLink,itemUrl:commentLink});
+    const verified={...record,metadata:{...record.metadata,socialVerificationVersion:1,identityConfidence:'high',socialQualityDecision:'accepted',socialQualityPolicyVersion:2}};
+    expect(isVerifiedDeliveryRecord(verified)).toBe(true);
+    expect(isVerifiedDeliveryRecord({...verified,metadata:{...verified.metadata,rootId:'999'}})).toBe(false);
+    const sender={id:'fixture',tab:{id:1},url:pageUrl};
+    const payload={source:'facebook' as const,containerId:'123',pageUrl};
+    expect(verifySocialDomScope({...payload,events:[{...event,rootId:'999'}]},sender,'fixture')).toBeNull();
+    expect(verifySocialDomScope({...payload,events:[{...event,parentId:'facebook:post:123:999'}]},sender,'fixture')).toBeNull();
+    expect(parseFacebookPermalinkIdentity(commentLink+'&comment_id=999')).toBeNull();
+    expect(parseFacebookPermalinkIdentity(commentLink+'&reply_comment_id=789')).toBeNull();
+  });
 
   it('preserves valid post and reply and never uses comment body text as its timestamp', () => {
     const result = parseFacebookDomCandidate({ ...groupInput, candidateLinks: [postLink] });

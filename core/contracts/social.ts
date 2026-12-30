@@ -11,6 +11,8 @@ import {
 } from './record';
 
 import { getTelegramRecordLinks, hasTelegramDomEvidence } from './telegram-provenance';
+import { getFacebookRecordLink } from './facebook-provenance';
+import { hasZaloDomEvidence } from './zalo-provenance';
 
 export const SOCIAL_RECORD_SCHEMA_VERSION = 1;
 export const SOCIAL_INGESTION_VERIFICATION_VERSION = 1;
@@ -149,6 +151,8 @@ export const buildSocialStableKey = (input: SocialIdentityInput): string => {
 export const isVerifiedDeliveryRecord = (record: Pick<FinancialRecord, 'sourceId' | 'externalId' | 'metadata'>): boolean => {
   if (!socialSourceIdSchema.safeParse(record.sourceId).success) return true;
   if (record.sourceId === 'telegram' && record.metadata['collectionMethod'] === 'dom' && !hasTelegramDomEvidence(record)) return false;
+  if (record.sourceId === 'facebook' && record.metadata['collectionMethod'] === 'dom' && !getFacebookRecordLink(record)) return false;
+  if (record.sourceId === 'zalo' && record.metadata['collectionMethod'] === 'dom' && !hasZaloDomEvidence(record)) return false;
   return record.metadata['socialVerificationVersion'] === SOCIAL_INGESTION_VERIFICATION_VERSION &&
     record.metadata['identityConfidence'] === 'high' && record.metadata['socialQualityDecision'] === 'accepted' &&
     typeof record.metadata['socialQualityPolicyVersion'] === 'number' && record.metadata['socialQualityPolicyVersion'] >= 2;
@@ -164,6 +168,10 @@ export const toFinancialRecordFromSocial = (
     externalId: record.externalId,
     metadata: { ...record.metadata, containerId: record.containerId, sourceUrl: record.sourceUrl, collectionMethod: record.collectionMethod },
   }).message : null;
+  const facebookPermalink = record.source === 'facebook' ? getFacebookRecordLink({
+    externalId: record.externalId,
+    metadata: { ...record.metadata, containerId: record.containerId, rootId: record.rootId, sourceUrl: record.sourceUrl },
+  })?.itemUrl : null;
   return financialRecordSchema.parse({
     schemaVersion: RECORD_SCHEMA_VERSION,
     id: record.id,
@@ -172,7 +180,7 @@ export const toFinancialRecordFromSocial = (
     type: record.type,
     title: record.containerName,
     content: record.content,
-    canonicalUrl: telegramPermalink ?? (useNullCanonical ? null : record.sourceUrl),
+    canonicalUrl: telegramPermalink ?? facebookPermalink ?? (useNullCanonical ? null : record.sourceUrl),
     author: null,
     parentId: record.parentId,
     publishedAt: record.publishedAt,

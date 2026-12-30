@@ -5,6 +5,7 @@ import { isVerifiedDeliveryRecord, type AuthorizedSocialTarget, type FinancialRe
 
 import { getRelatedRecordRoot } from '@/core/contracts/record-relations';
 import { getTelegramRecordLinks } from '@/core/contracts/telegram-provenance';
+import { getFacebookRecordLink } from '@/core/contracts/facebook-provenance';
 import {
   getPersistedRecord,
   listPersistedRecords,
@@ -37,7 +38,7 @@ import {
   LoadingSkeleton,
 } from '../components/ui-primitives';
 
-export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: boolean; readonly telegramTargets: readonly AuthorizedSocialTarget[]}) => {
+export const DataExplorerScreen = ({active,socialTargets}: {readonly active: boolean; readonly socialTargets: readonly AuthorizedSocialTarget[]}) => {
   const [store] = useState(() => createDataExplorerStore({ read:listPersistedRecords, subscribeRefresh:subscribeDashboardRefresh }));
   const {records,totalInDb,hasLoaded,hasMore,isLoading,error,query} = useSyncExternalStore(active ? store.subscribeActive : store.subscribe,store.getSnapshot,store.getSnapshot);
   const {sourceId:sourceFilter,contentType:typeFilter,verifiedOnly} = query;
@@ -102,7 +103,8 @@ export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: b
     const meta = getSourcePresentation(selected.sourceId);
     const images = getRecordImageUrls(selected);
     const telegramLinks = selected.sourceId === 'telegram' ? getTelegramRecordLinks(selected) : null;
-    const originalUrl = telegramLinks ? telegramLinks.message : selected.canonicalUrl;
+    const facebookLink=selected.sourceId==='facebook'?getFacebookRecordLink(selected):null;
+    const originalUrl = telegramLinks ? telegramLinks.message : selected.sourceId==='facebook'?facebookLink?.itemUrl??null:selected.canonicalUrl;
     const engagement = [['Lượt xem',selected.metadata['viewCount']],['Chia sẻ',selected.metadata['shareCount']],['Số bình luận trên bài',selected.metadata['commentCount']]] as const;
     const rawReactions=selected.metadata['reactions'];
     const reactions=Array.isArray(rawReactions) ? rawReactions.flatMap((reaction)=>{
@@ -200,6 +202,18 @@ export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: b
               )}
             </div>
           )}
+          {(selected.sourceId==='facebook'||selected.sourceId==='zalo')&&(
+            <div className="row-list">
+              <span className="row-sub">ID trang/nhóm: {String(selected.metadata['containerId'] ?? 'Chưa xác định')}</span>
+              <span className="row-sub">ID bài viết/bình luận/tin nhắn: {selected.externalId??'Chưa xác định'}</span>
+              {!isVerifiedDeliveryRecord(selected)&&<span className="row-sub">Bản ghi chưa đủ bằng chứng nguồn, cần thu thập lại.</span>}
+              {selected.sourceId==='zalo'&&<span className="row-sub">Zalo Web chưa cung cấp liên kết trực tiếp đã xác minh cho tin nhắn; đối chiếu bằng ID nhóm và tin nhắn.</span>}
+              {selected.sourceId==='facebook'&&!facebookLink&&<span className="row-sub">Chưa có permalink Facebook khớp ID.</span>}
+              {facebookLink?.commentId&&<a href={facebookLink.postUrl} target="_blank" rel="noopener noreferrer" className="detail-link">
+                <span>Mở bài viết chứa bình luận</span><ExternalLinkIcon/>
+              </a>}
+            </div>
+          )}
           {originalUrl && (
             <a
               href={originalUrl}
@@ -207,7 +221,7 @@ export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: b
               rel="noopener noreferrer"
               className="detail-link"
             >
-              <span>{telegramLinks ? 'Mở đúng tin nhắn/bài viết trên Telegram' : 'Mở bài viết gốc'}</span>
+              <span>{telegramLinks ? 'Mở đúng tin nhắn/bài viết trên Telegram' : selected.sourceId==='facebook'&&selected.type==='comment'?'Mở bình luận gốc':'Mở bài viết gốc'}</span>
               <ExternalLinkIcon />
             </a>
           )}
@@ -387,11 +401,11 @@ export const DataExplorerScreen = ({active,telegramTargets}: {readonly active: b
             <option value="zalo">Zalo</option>
           </select>
 
-          {sourceFilter === 'telegram' && (
-            <select aria-label="Lọc theo nhóm/kênh Telegram" className="select"
+          {(sourceFilter==='telegram'||sourceFilter==='facebook'||sourceFilter==='zalo') && (
+            <select aria-label="Lọc theo trang/nhóm/kênh" className="select"
               value={query.containerId ?? ''} onChange={(event)=>store.setQuery({containerId:event.target.value})}>
-              <option value="">Tất cả nhóm/kênh Telegram</option>
-              {telegramTargets.map((target)=><option key={target.containerId} value={target.containerId}>
+              <option value="">Tất cả trang/nhóm/kênh</option>
+              {socialTargets.filter(target=>target.source===sourceFilter).map((target)=><option key={target.containerId} value={target.containerId}>
                 {target.displayName ?? target.containerId} ({target.containerId})
               </option>)}
             </select>

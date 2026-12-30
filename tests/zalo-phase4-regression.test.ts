@@ -22,9 +22,14 @@ import { WebCryptoHashService } from '@/infrastructure/crypto';
 
 const runtime = vi.hoisted(() => {
   const lifecycle: { main?: () => void } = {};
-  return { lifecycle, send: vi.fn(async (message: unknown) => {
+  const state={failNext:false};
+  return { lifecycle,state, send: vi.fn(async (message: unknown) => {
     if(message!==null&&typeof message==='object'&&'type' in message&&message.type==='social.zalo_scope') return {ok:true,scope:{containerId:'g123',displayName:'Fixture'}};
-    return {ok:true};
+    if(message!==null&&typeof message==='object'&&'type' in message&&message.type==='social.dom_events'){
+      const failed=state.failNext;state.failNext=false;
+      return {ok:true,data:{receivedCount:1,acceptedCount:1,rejectedCount:0,quarantinedCount:0,duplicateCount:0,insertedCount:failed?0:1,updatedCount:0,unchangedCount:0,failedCount:failed?1:0}};
+    }
+    return {ok:false};
   }), addListener:vi.fn(), removeListener:vi.fn() };
 });
 vi.mock('wxt/browser', () => ({ browser: { runtime: { id:'fixture-ext',sendMessage: runtime.send,onMessage:{addListener:runtime.addListener,removeListener:runtime.removeListener} } } }));
@@ -72,9 +77,9 @@ const wrapDoc = (doc: Document): ZaloDomRootLike => ({
   querySelectorAll: (selector) => Array.from(doc.querySelectorAll(selector)).map(wrap),
 });
 
-const html = (groupId = 'g123', time = '09:15') =>
+const html = (groupId = 'g123', time = '09:15', ownerId:string|null=groupId, blockDate='30/12/2026') =>
   '<html><body><div class="msg-item" anim-data-id="' + groupId + '"><div class="conv-item selected">Fixture</div></div>' +
-  '<div class="message-view__scroll"><div class="message-view__scroll__inner"><div class="block-date">30/12/2026</div>' +
+  '<div class="message-view__scroll"><div class="message-view__scroll__inner"'+(ownerId===null?'':' data-conversation-id="'+ownerId+'"')+'><div class="block-date">'+blockDate+'</div>' +
   '<div class="chat-message chat-message-v2" id="msg-42"><span class="text">VCB</span><span class="card-send-time__sendTime">' + time +
   '</span></div></div></div></body></html>';
 
@@ -85,6 +90,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   runtime.send.mockClear();
+  runtime.state.failNext=false;
 });
 
 describe('Phase 4 Zalo identity and persistence regression', () => {
@@ -114,11 +120,11 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
   });
 
   it('normalizes messages only when a group conversation and stable message IDs are present', () => {
-    const scan = scanZaloMessageView(wrapDoc(parseHTML(html()).document));
+    const scan = scanZaloMessageView(wrapDoc(parseHTML(html()).document),20,new Date(2026,11,30,10,0).toISOString());
     const item = scan.candidates[0];
     if (!item) throw new Error('Expected diagnostic fixture');
     expect(scan).toMatchObject({ groupId: 'g123', conversationType: 'group', isGroupVerified: true, persistenceAllowed: true });
-    expect(item.publishedAt).toBeNull();
+    expect(item.publishedAt).toBe(new Date(2026,11,30,9,15).toISOString());
     expect(item.identityConfidence).toBe('high');
     expect(normalizeZaloDomCandidate(item, scan.groupId, scan.groupName, now)).toMatchObject({
       source: 'zalo', containerId: 'g123', externalId: 'msg-42', collectionMethod: 'dom',
@@ -138,10 +144,37 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
   });
 
   it('keeps visible time without inventing a full timestamp and blocks known timestamp failure', () => {
-    const scan = scanZaloMessageView(wrapDoc(parseHTML(html('g123', '9:15')).document));
+    const scan = scanZaloMessageView(wrapDoc(parseHTML(html('g123', '9:15','g123','30/12')).document));
     expect(scan.candidates[0]).toMatchObject({ rawSendTime: '9:15', publishedAt: null });
     expect(evaluateZaloProductionReadiness({ ...ready, timestampStatus: 'FAILED' }).state).toBe('BLOCKED');
     expect(evaluateZaloProductionReadiness({ ...ready, conversationType: 'private' }).state).toBe('BLOCKED');
+  });
+
+  it('rejects a stale view from another conversation, or a view without independent owner evidence',()=>{
+    for(const owner of ['g999',null]){
+      const scan=scanZaloMessageView(wrapDoc(parseHTML(html('g123','09:15',owner)).document));
+      expect(scan).toMatchObject({isGroupVerified:false,persistenceAllowed:false});
+      const candidate=scan.candidates[0];
+      if(candidate)expect(normalizeZaloDomCandidate(candidate,scan.groupId,scan.groupName,now)).toBeNull();
+    }
+  });
+
+  it('rejects conflicting owner evidence on a message and ambiguous duplicated message ids',()=>{
+    const source=html().replace('id="msg-42"','id="msg-42" data-conversation-id="g999"');
+    const scan=scanZaloMessageView(wrapDoc(parseHTML(source).document));
+    expect(scan.candidates[0]?.identityConfidence).toBe('unverified');
+    const duplicate=html().replace('</div></div></body>','<div class="chat-message chat-message-v2" id="msg-42"><span class="text">Conflicting message</span></div></div></div></body>');
+    const dupScan=scanZaloMessageView(wrapDoc(parseHTML(duplicate).document));
+    expect(dupScan.candidates).toHaveLength(0);
+    expect(dupScan.unresolvedIdentityCount).toBe(2);
+  });
+
+  it('derives minute accuracy only from an actual calendar label plus the message time',()=>{
+    const observed=new Date(2026,11,30,10,0).toISOString();
+    for(const [label,expected] of [['29/12/2026',new Date(2026,11,29,9,15).toISOString()],['Yesterday',new Date(2026,11,29,9,15).toISOString()],['Today',new Date(2026,11,30,9,15).toISOString()],['31/11/2026',null],['31/12/2026',null],['30/12',null]] as const){
+      const scan=scanZaloMessageView(wrapDoc(parseHTML(html('g123','09:15','g123',label)).document),20,observed);
+      expect(scan.candidates[0]?.publishedAt).toBe(expected);
+    }
   });
 
   it('persists Zalo records and outbox events for an explicitly authorized group', async () => {
@@ -173,6 +206,28 @@ describe('Phase 4 Zalo identity and persistence regression', () => {
       closeDatabase(db);
       await FinancialCollectorDatabase.delete(db.name);
     }
+  });
+
+  it('retries a failed durable batch only after the next scan and remembers only a successful write',async()=>{
+    const {window,document}=parseHTML(html());
+    Object.defineProperty(window,'location',{value:{href:'https://chat.zalo.me/'},configurable:true});
+    vi.stubGlobal('window',window);vi.stubGlobal('document',document);vi.stubGlobal('MutationObserver',window.MutationObserver);
+    vi.useFakeTimers();
+    if(!runtime.lifecycle.main)throw new Error('Expected content script registration');
+    runtime.state.failNext=true;
+    runtime.lifecycle.main();
+    cleanup=()=>window.dispatchEvent(new window.Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(runtime.send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(runtime.send).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new window.Event('focus'));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(runtime.send).toHaveBeenCalledTimes(4);
+    window.dispatchEvent(new window.Event('focus'));
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(runtime.send).toHaveBeenCalledTimes(5);
+    expect(runtime.send.mock.calls[4]?.[0]).toMatchObject({type:'social.zalo_scope'});
   });
 
   it('sends a bounded production batch for a verified group conversation', async () => {

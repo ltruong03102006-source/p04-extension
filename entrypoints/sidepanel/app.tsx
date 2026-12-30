@@ -59,7 +59,7 @@ export const App = () => {
           <SourcesScreen snapshot={snapshot} />
         </div>
         <div className="screen" hidden={activeTab !== 'data'}>
-          <DataExplorerScreen active={activeTab === 'data'} telegramTargets={snapshot.socialDetails?.telegram?.targets ?? []} />
+          <DataExplorerScreen active={activeTab === 'data'} socialTargets={[...(snapshot.socialDetails?.telegram?.targets??[]),...(snapshot.socialDetails?.facebook?.targets??[]),...(snapshot.socialDetails?.zalo?.targets??[])]} />
         </div>
         <div className="screen" hidden={activeTab !== 'export'}>
           <ExportScreen snapshot={snapshot} />

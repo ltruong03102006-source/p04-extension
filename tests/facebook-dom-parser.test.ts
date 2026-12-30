@@ -8,11 +8,23 @@ import {
   parseFacebookDomComment,
   parseFacebookTimestamp,
   resolveFacebookPostIdentityFromLinks,
+  resolveFacebookScope,
 } from '@/collectors/adapters/facebook';
 
 const COLLECTED_AT = '2026-12-29T08:36:00.000Z';
 
 describe('Phase 9.4.2 Facebook DOM parser (synthetic fixtures)', () => {
+  it('exposes verified scopes and rejects broad page guesses', () => {
+    expect(resolveFacebookScope('https://www.facebook.com/groups/123/feed')).toEqual({
+      status: 'verified', containerId: '123', containerType: 'group',
+    });
+    expect(resolveFacebookScope('https://www.facebook.com/pages/Test/456')).toEqual({
+      status: 'verified', containerId: '456', containerType: 'page',
+    });
+    expect(resolveFacebookScope('https://www.facebook.com/some-person')).toMatchObject({ status: 'unverified' });
+    expect(resolveFacebookScope('https://www.facebook.com/')).toMatchObject({ status: 'unverified' });
+  });
+
   it('exposes verified content selectors and deduplicates overlapping element references', () => {
     expect(FACEBOOK_VERIFIED_CONTENT_SELECTORS).toEqual([
       '[data-ad-preview="message"]',
@@ -187,12 +199,8 @@ describe('Phase 9.4.2 Facebook DOM parser (synthetic fixtures)', () => {
     );
     expect(vnAbs).toBe(new Date(2025, 4, 15, 10, 23, 0, 0).toISOString());
 
-    expect(parseFacebookTimestamp('2 giờ trước', refMs)).toBe(
-      new Date(refMs - 2 * 3_600_000).toISOString(),
-    );
-    expect(parseFacebookTimestamp('1 năm trước', refMs)).toBe(
-      new Date(refMs - 365 * 86_400_000).toISOString(),
-    );
+    expect(parseFacebookTimestamp('2 giờ trước', refMs)).toBeNull();
+    expect(parseFacebookTimestamp('1 năm trước', refMs)).toBeNull();
     expect(parseFacebookTimestamp('không rõ định dạng', refMs)).toBeNull();
 
     const comment = parseFacebookDomComment({
@@ -204,9 +212,7 @@ describe('Phase 9.4.2 Facebook DOM parser (synthetic fixtures)', () => {
       ariaLabel: 'Bình luận dưới tên Nguyễn A vào 1 năm trước',
       collectedAt: '2026-12-29T09:15:00.000Z',
     });
-    expect(comment?.publishedAt).toBe(
-      new Date(refMs - 365 * 86_400_000).toISOString(),
-    );
-    expect(comment?.metadata['timestampVerified']).toBe(true);
+    expect(comment?.publishedAt).toBeNull();
+    expect(comment?.metadata['timestampVerified']).toBe(false);
   });
 });

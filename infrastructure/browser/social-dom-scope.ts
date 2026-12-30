@@ -1,11 +1,12 @@
 import type { SocialRecord, SocialSourceId } from '@/core/contracts';
+import { matchesFacebookPermalinkScope, resolveFacebookScope } from '@/collectors/adapters/facebook';
 import type { MessageSenderInfo } from '../messaging';
 
 interface SocialDomScopePayload {
   readonly source: SocialSourceId;
   readonly containerId: string;
   readonly pageUrl: string;
-  readonly events: readonly Pick<SocialRecord, 'source' | 'containerId' | 'collectionMethod'>[];
+  readonly events: readonly Pick<SocialRecord, 'source' | 'containerId' | 'collectionMethod' | 'sourceUrl'>[];
 }
 
 interface VerifiedDomScope {
@@ -28,11 +29,8 @@ const resolvePageScope = (source: SocialSourceId, url: URL): VerifiedDomScope | 
     return containerId && /^-\d+$/.test(containerId) ? { containerId, containerType: null } : null;
   }
   if (source === 'facebook' && url.origin === 'https://www.facebook.com') {
-    const parts = url.pathname.split('/').filter(Boolean);
-    const containerType = parts[0] === 'groups' ? 'group' : 'page';
-    const containerId = containerType === 'group' ? parts[1] : parts[0];
-    if (!containerId || ['home.php', 'watch', 'marketplace', 'notifications', 'messages', 'profile.php'].includes(containerId)) return null;
-    return { containerId, containerType };
+    const scope = resolveFacebookScope(url.href);
+    return scope.status === 'verified' ? { containerId: scope.containerId, containerType: scope.containerType } : null;
   }
   return null;
 };
@@ -58,7 +56,12 @@ export const verifySocialDomScope = (
     payload.events.some((event) =>
       event.source !== payload.source ||
       event.containerId !== payload.containerId ||
-      event.collectionMethod !== 'dom',
+      event.collectionMethod !== 'dom' ||
+      (payload.source === 'facebook' && (
+        actualScope.containerType === null ||
+        event.sourceUrl === null ||
+        !matchesFacebookPermalinkScope(event.sourceUrl, actualScope.containerId, actualScope.containerType)
+      )),
     )
   ) {
     return null;

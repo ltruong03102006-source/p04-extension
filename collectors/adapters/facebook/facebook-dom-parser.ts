@@ -17,6 +17,60 @@ export const FACEBOOK_VERIFIED_CONTENT_SELECTORS = [
 
 export const FACEBOOK_VIRTUALIZED_ATTR = 'data-virtualized';
 
+export type FacebookScopeResolution =
+  | { readonly status: 'verified'; readonly containerId: string; readonly containerType: 'group' | 'page' }
+  | { readonly status: 'unsupported' | 'unverified'; readonly reason: 'unsupported_context' | 'scope_unverified' };
+
+const RESERVED_GROUP_PATHS = new Set([
+  'feed', 'discover', 'discovery', 'create', 'search', 'joins', 'your_groups',
+  'suggested', 'manage', 'notifications', 'groups', 'membership',
+]);
+
+const isGroupScopeId = (id: string): boolean =>
+  /^[A-Za-z0-9._-]+$/.test(id) && !RESERVED_GROUP_PATHS.has(id.toLowerCase());
+
+const parseFacebookScopeUrl = (rawUrl: string): URL | null => {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'https:' &&
+      ['www.facebook.com', 'facebook.com', 'm.facebook.com'].includes(url.hostname) &&
+      url.port === '' && url.username === '' && url.password === ''
+      ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+export const resolveFacebookScope = (rawUrl: string): FacebookScopeResolution => {
+  const url = parseFacebookScopeUrl(rawUrl);
+  if (!url) return { status: 'unsupported', reason: 'unsupported_context' };
+  const group = /^\/groups\/([A-Za-z0-9._-]+)(?:\/(?:feed|(?:posts|permalink)\/[A-Za-z0-9]+))?\/?$/i.exec(url.pathname);
+  if (group?.[1] && isGroupScopeId(group[1])) {
+    return { status: 'verified', containerId: group[1], containerType: 'group' };
+  }
+  const page = /^\/pages\/[^/]+\/([0-9]+)(?:\/(?:posts|permalink)\/[A-Za-z0-9]+)?\/?$/i.exec(url.pathname);
+  if (page?.[1]) {
+    return { status: 'verified', containerId: page[1], containerType: 'page' };
+  }
+  return { status: 'unverified', reason: 'scope_unverified' };
+};
+
+export const matchesFacebookPermalinkScope = (
+  rawUrl: string,
+  containerId: string,
+  containerType?: 'group' | 'page',
+): boolean => {
+  const url = parseFacebookScopeUrl(rawUrl);
+  if (!url) return false;
+  const group = /^\/groups\/([A-Za-z0-9._-]+)\/(?:posts|permalink)\/(?:\d+|pfbid[A-Za-z0-9]+)\/?$/i.exec(url.pathname);
+  if (group?.[1]) {
+    return containerType !== 'page' && isGroupScopeId(group[1]) && group[1] === containerId;
+  }
+  const page = /^\/pages\/[^/]+\/(\d+)\/(?:posts|permalink)\/(?:\d+|pfbid[A-Za-z0-9]+)\/?$/i.exec(url.pathname)
+    ?? /^\/([A-Za-z0-9._-]+)\/(?:posts|permalink)\/(?:\d+|pfbid[A-Za-z0-9]+)\/?$/i.exec(url.pathname);
+  return containerType !== 'group' && page?.[1] === containerId;
+};
+
 export const FACEBOOK_COMMENT_QUERY_KEYS = [
   'comment_id',
   'reply_comment_id',
@@ -123,9 +177,7 @@ export const parseFacebookTimestamp = (
     return null;
   }
 
-  if (text === 'vừa xong' || text === 'just now') {
-    return new Date(referenceNowMs).toISOString();
-  }
+  if (text === 'vừa xong' || text === 'just now') return null;
 
   const vnFullDate =
     /(\d{1,2})\s*tháng\s*(\d{1,2})(?:[,\s]+(\d{4}))?(?:\s+lúc\s+(\d{1,2}):(\d{2}))?/i.exec(
@@ -140,45 +192,40 @@ export const parseFacebookTimestamp = (
       : refDate.getFullYear();
     const hour = vnFullDate[4] ? Number.parseInt(vnFullDate[4], 10) : 0;
     const minute = vnFullDate[5] ? Number.parseInt(vnFullDate[5], 10) : 0;
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      const candidate = new Date(year, month - 1, day, hour, minute, 0, 0);
-      if (Number.isFinite(candidate.getTime())) {
-        return candidate.toISOString();
-      }
+    if (!vnFullDate[3] || !vnFullDate[4] || !vnFullDate[5]) return null;
+    const candidate = new Date(year, month - 1, day, hour, minute, 0, 0);
+    if (
+      Number.isFinite(candidate.getTime()) &&
+      candidate.getFullYear() === year &&
+      candidate.getMonth() === month - 1 &&
+      candidate.getDate() === day &&
+      candidate.getHours() === hour &&
+      candidate.getMinutes() === minute
+    ) {
+      return candidate.toISOString();
     }
+    return null;
   }
 
   const relMatch =
     /(\d+)\s*(phút|giờ|ngày|tuần|tháng|năm|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|week|weeks|month|months|year|years|m|h|d|w)(?=$|[\s,.;:!?])/i.exec(
       text,
     );
-  if (relMatch?.[1] && relMatch[2]) {
-    const amount = Number.parseInt(relMatch[1], 10);
-    const unit = relMatch[2].toLowerCase();
-    if (Number.isFinite(amount) && amount >= 0) {
-      let unitMs = 0;
-      if (unit === 'phút' || unit.startsWith('min') || unit === 'm') {
-        unitMs = 60_000;
-      } else if (unit === 'giờ' || unit.startsWith('h')) {
-        unitMs = 3_600_000;
-      } else if (unit === 'ngày' || unit.startsWith('d')) {
-        unitMs = 86_400_000;
-      } else if (unit === 'tuần' || unit.startsWith('w')) {
-        unitMs = 7 * 86_400_000;
-      } else if (unit === 'tháng' || unit.startsWith('month')) {
-        unitMs = 30 * 86_400_000;
-      } else if (unit === 'năm' || unit.startsWith('year')) {
-        unitMs = 365 * 86_400_000;
-      }
-      if (unitMs > 0) {
-        return new Date(referenceNowMs - amount * unitMs).toISOString();
-      }
-    }
-  }
+  if (relMatch) return null;
 
-  const nativeMs = Date.parse(raw.trim());
-  if (Number.isFinite(nativeMs)) {
-    return new Date(nativeMs).toISOString();
+  const iso = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/i.exec(raw.trim());
+  if (iso?.[1] && iso[2] && iso[3]) {
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    const calendar = new Date(Date.UTC(year, month - 1, day));
+    const nativeMs = Date.parse(raw.trim());
+    if (
+      Number.isFinite(nativeMs) &&
+      calendar.getUTCFullYear() === year &&
+      calendar.getUTCMonth() === month - 1 &&
+      calendar.getUTCDate() === day
+    ) return new Date(nativeMs).toISOString();
   }
   return null;
 };
@@ -208,7 +255,8 @@ export type FacebookDomParseResult =
         | 'placeholder'
         | 'missing_content'
         | 'ambiguous_container'
-        | 'unresolved_identity';
+        | 'unresolved_identity'
+        | 'scope_mismatch';
       readonly identityReason?:
         | 'no_links'
         | 'comment_only'
@@ -226,7 +274,7 @@ export const parseFacebookDomCandidate = (
     return { status: 'skipped', reason: 'ambiguous_container' };
   }
   const content = input.contentText?.trim() ?? '';
-  if (content.length === 0) {
+  if (content.length === 0 && !input.hasMedia) {
     return { status: 'skipped', reason: 'missing_content' };
   }
 
@@ -237,6 +285,10 @@ export const parseFacebookDomCandidate = (
       reason: 'unresolved_identity',
       identityReason: identity.reason,
     };
+  }
+
+  if (!matchesFacebookPermalinkScope(identity.permalink, input.containerId, input.containerType)) {
+    return { status: 'skipped', reason: 'scope_mismatch' };
   }
 
   const refNowMs = Date.parse(input.collectedAt);
@@ -291,6 +343,7 @@ export const parseFacebookDomCandidate = (
 
 export interface FacebookDomCommentInput {
   readonly containerId: string;
+  readonly containerType?: 'page' | 'group';
   readonly containerName: string | null;
   readonly commentPermalink: string;
   readonly contentText: string | null;
@@ -306,7 +359,7 @@ export const parseFacebookDomComment = (
   if (containerId.length === 0 || content.length === 0) {
     return null;
   }
-  if (!isFacebookUrl(input.commentPermalink)) {
+  if (!matchesFacebookPermalinkScope(input.commentPermalink, containerId, input.containerType)) {
     return null;
   }
 
@@ -321,12 +374,13 @@ export const parseFacebookDomComment = (
   const replyCommentId =
     parsedUrl.searchParams.get('reply_comment_id')?.trim() || null;
   const externalId = replyCommentId ?? rootCommentId;
-  if (!externalId) {
+  if (!externalId || !/^\d+$/.test(externalId) || (replyCommentId !== null && (!rootCommentId || !/^\d+$/.test(rootCommentId)))) {
     return null;
   }
 
   const cleanPostUrl = input.commentPermalink.split('?')[0] ?? input.commentPermalink;
   const parentPostId = extractFacebookPostIdFromUrl(cleanPostUrl);
+  if (!parentPostId) return null;
   const isReply = replyCommentId !== null && rootCommentId !== null;
   const parentId = isReply
     ? buildSocialStableKey({
@@ -356,7 +410,7 @@ export const parseFacebookDomComment = (
 
   const refNowMs = Date.parse(input.collectedAt);
   const parsedPublishedAt = parseFacebookTimestamp(
-    input.ariaLabel ?? input.contentText,
+    input.ariaLabel,
     Number.isFinite(refNowMs) ? refNowMs : Date.now(),
   );
 

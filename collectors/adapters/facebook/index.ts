@@ -4,14 +4,17 @@ export {
   FACEBOOK_VIRTUALIZED_ATTR,
   dedupeElementsByIdentity,
   isCommentPermalink,
+  matchesFacebookPermalinkScope,
   parseFacebookDomCandidate,
   parseFacebookDomComment,
   parseFacebookTimestamp,
   resolveFacebookPostIdentityFromLinks,
+  resolveFacebookScope,
   type FacebookDomCandidateInput,
   type FacebookDomCommentInput,
   type FacebookDomParseResult,
   type FacebookIdentityResolution,
+  type FacebookScopeResolution,
 } from './facebook-dom-parser';
 export {
   FACEBOOK_ORIGIN,

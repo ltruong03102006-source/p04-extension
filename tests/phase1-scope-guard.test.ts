@@ -128,7 +128,7 @@ describe('Phase 1 authorization scope regression', () => {
   });
 
   it('rejects cross-scope, cross-source, page/group mismatch and unverified Zalo DOM batches', () => {
-    const event = { source: 'facebook', containerId: 'group-a', collectionMethod: 'dom' } as const;
+    const event = { source: 'facebook', containerId: 'group-a', collectionMethod: 'dom', sourceUrl: 'https://www.facebook.com/groups/group-a/posts/456' } as const;
     const payload = { source: 'facebook', containerId: 'group-a', pageUrl: 'https://www.facebook.com/groups/group-a', events: [event] } as const;
     const sender = { id: EXT_ID, tab: { id: 42 }, url: payload.pageUrl };
     expect(verifySocialDomScope(payload, sender, EXT_ID)).toEqual({ containerId: 'group-a', containerType: 'group' });
@@ -138,11 +138,11 @@ describe('Phase 1 authorization scope regression', () => {
     expect(verifySocialDomScope({...payload, events: [{...event, source: 'telegram'}]}, sender, EXT_ID)).toBeNull();
     expect(verifySocialDomScope({...payload, events: [{...event, collectionMethod: 'official-api'}]}, sender, EXT_ID)).toBeNull();
 
-    const telegramEvent = { source: 'telegram', containerId: '-1001', collectionMethod: 'dom' } as const;
+    const telegramEvent = { source: 'telegram', containerId: '-1001', collectionMethod: 'dom', sourceUrl: null } as const;
     const telegram = { source: 'telegram', containerId: '-1001', pageUrl: 'https://web.telegram.org/a/#-1001_42', events: [telegramEvent] } as const;
     expect(verifySocialDomScope(telegram, {...sender, url: 'https://web.telegram.org/a/#-1001'}, EXT_ID)).not.toBeNull();
     expect(verifySocialDomScope(telegram, {...sender, url: 'https://web.telegram.org/a/#-1002'}, EXT_ID)).toBeNull();
-    expect(verifySocialDomScope({ source: 'zalo', containerId: 'g1', pageUrl: 'https://chat.zalo.me', events: [{ source: 'zalo', containerId: 'g1', collectionMethod: 'dom' }] }, {...sender, url: 'https://chat.zalo.me'}, EXT_ID)).toBeNull();
+    expect(verifySocialDomScope({ source: 'zalo', containerId: 'g1', pageUrl: 'https://chat.zalo.me', events: [{ source: 'zalo', containerId: 'g1', collectionMethod: 'dom', sourceUrl: null }] }, {...sender, url: 'https://chat.zalo.me'}, EXT_ID)).toBeNull();
   });
 
   it('never fetches Telegram Public without configured channels', async () => {

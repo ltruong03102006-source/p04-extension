@@ -70,7 +70,7 @@ export const extractFacebookPostIdFromUrl = (rawUrl: string): string | null => {
     if (groupMatch?.[1]) {
       return groupMatch[1];
     }
-    const pageMatch = /\/posts\/(?:pfbid[A-Za-z0-9]+|(\d+))/i.exec(
+    const pageMatch = /\/(?:posts|permalink)\/(?:pfbid[A-Za-z0-9]+|(\d+))/i.exec(
       parsed.pathname,
     );
     if (pageMatch?.[0]) {

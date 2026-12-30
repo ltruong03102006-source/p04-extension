@@ -35,6 +35,12 @@ const resolvePageScope = (source: SocialSourceId, url: URL): VerifiedDomScope | 
   return null;
 };
 
+const matchesTelegramRecordScope = (value: string, containerId: string): boolean => {
+  const url = parseUrl(value);
+  return url !== null && url.username === '' && url.password === '' &&
+    resolvePageScope('telegram', url)?.containerId === containerId;
+};
+
 export const verifySocialDomScope = (
   payload: SocialDomScopePayload,
   sender: MessageSenderInfo,
@@ -57,6 +63,9 @@ export const verifySocialDomScope = (
       event.source !== payload.source ||
       event.containerId !== payload.containerId ||
       event.collectionMethod !== 'dom' ||
+      (payload.source === 'telegram' && (
+        event.sourceUrl === null || !matchesTelegramRecordScope(event.sourceUrl, actualScope.containerId)
+      )) ||
       (payload.source === 'facebook' && (
         actualScope.containerType === null ||
         event.sourceUrl === null ||

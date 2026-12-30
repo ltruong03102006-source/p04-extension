@@ -22,6 +22,7 @@ export interface CollectionOrchestratorDependencies {
   readonly config: CollectionConfig;
   readonly defaultScopeId: string;
   readonly now?: () => number;
+  readonly dispatchAdditional?: (options: DispatchOptions) => Promise<void>;
 }
 
 export interface DispatchOptions {
@@ -215,6 +216,7 @@ export class CollectionOrchestrator {
       }
     }
 
+    if (reconcileScheduler) await this.deps.dispatchAdditional?.(options);
     const nextScheduledAt = await this.deps.scheduler.reconcile(
       reconcileScheduler,
     );

@@ -25,6 +25,8 @@ export interface LifecycleManagerDependencies {
   readonly runRepository: DexieCollectionRunRepository;
   readonly defaultScopeId: string;
   readonly now?: () => number;
+  readonly additionalNextRunAt?: () => Promise<number | null>;
+  readonly updateAdditionalSourceEnabled?: (sourceId: string, enabled: boolean) => Promise<boolean>;
 }
 
 export interface EngineStatusSnapshot {
@@ -90,6 +92,7 @@ export class CollectionLifecycleManager {
 
     let earliestMs: number | null = null;
     if (desiredState === 'running') {
+      earliestMs = await this.deps.additionalNextRunAt?.() ?? null;
       for (const state of states) {
         if (!state.enabled || !state.nextRunAt) {
           continue;
@@ -253,6 +256,7 @@ export class CollectionLifecycleManager {
     sourceId: string,
     enabled: boolean,
   ): Promise<EngineStatusSnapshot> {
+    if (await this.deps.updateAdditionalSourceEnabled?.(sourceId, enabled)) return this.getStatus();
     const nowIso = new Date(this.now()).toISOString();
     const current = await this.deps.sourceStateRepository.ensure(
       sourceId,

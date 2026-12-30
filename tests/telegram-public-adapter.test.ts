@@ -73,6 +73,20 @@ describe('Telegram public channel preview collector', () => {
     expect(requestCount).toBe(0);
   });
 
+  it('rejects a public preview response redirected outside t.me', async () => {
+    const redirected = new Response(SAMPLE_CHANNEL_HTML, { status: 200 });
+    Object.defineProperty(redirected, 'redirected', { value: true });
+    Object.defineProperty(redirected, 'url', { value: 'https://example.invalid/preview' });
+    const adapter = new TelegramPublicSourceAdapter({
+      channels: ['chungkhoanUG'],
+      fetchImpl: async () => redirected,
+    });
+    await expect(adapter.collect({
+      scopeId: 'chungkhoanUG', checkpoint: null, cursor: null, limit: 20,
+      mode: 'incremental', signal: new AbortController().signal,
+    })).rejects.toBeDefined();
+  });
+
   it('rejects mismatched channel evidence before persistence', async () => {
     const adapter = new TelegramPublicSourceAdapter({
       channels: ['chungkhoanUG'],

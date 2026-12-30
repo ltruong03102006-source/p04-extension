@@ -18,7 +18,7 @@ export type SocialSourceId = z.infer<typeof socialSourceIdSchema>;
 export const socialRecordTypeSchema = z.enum(['post', 'comment', 'message']);
 export type SocialRecordType = z.infer<typeof socialRecordTypeSchema>;
 
-export const socialCollectionMethodSchema = z.enum(['official-api', 'dom']);
+export const socialCollectionMethodSchema = z.enum(['official-api', 'dom', 'public-preview']);
 export type SocialCollectionMethod = z.infer<
   typeof socialCollectionMethodSchema
 >;

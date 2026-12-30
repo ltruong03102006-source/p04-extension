@@ -25,7 +25,6 @@ import { DeliveryDispatcher } from '@/delivery/dispatcher';
 import { FileExportSink } from '@/delivery/sinks';
 import {
   TelegramBotClient,
-  TelegramPublicSourceAdapter,
   TelegramSourceAdapter,
 } from '@/collectors/adapters/telegram';
 import {
@@ -42,6 +41,7 @@ import { createMessageRouter } from '@/infrastructure/browser/background-handler
 import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
 import { createFacebookMessageHandler, DEFAULT_FACEBOOK_CONFIG, FACEBOOK_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/facebook-handlers';
 import { createTelegramMessageHandler, DEFAULT_TELEGRAM_CONFIG, TELEGRAM_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/telegram-handlers';
+import { telegramAuthorizedTargets, telegramRecordAllowed } from '@/infrastructure/browser/telegram-runtime';
 import { createZaloMessageHandler, DEFAULT_ZALO_CONFIG, ZALO_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/zalo-handlers';
 import {
   facebookConfigPersistedSchema,
@@ -83,7 +83,6 @@ export default defineBackground(() => {
   registry.register(new CafefSourceAdapter({ seedSymbols: ['MWG'] }));
   registry.register(new FireantSourceAdapter({ authProvider: fireAntAuth }));
   registry.register(new Money24hSourceAdapter());
-  registry.register(new TelegramPublicSourceAdapter());
 
   const database = new FinancialCollectorDatabase(DATABASE_NAME);
   const hashService = new WebCryptoHashService();
@@ -118,7 +117,8 @@ export default defineBackground(() => {
   const alarmScheduler = new ChromeAlarmScheduler(COLLECTION_ALARM_NAME);
   const scheduler = new CollectionScheduler({
     alarmScheduler,
-    listStates: () => sourceStateRepository.list(),
+    listStates: async () => (await sourceStateRepository.list()).filter((state) => registry.has(state.sourceId)),
+    additionalNextRunAt: (): Promise<number | null> => routeTelegramMessage.nextRunAt(),
     defaultPollingIntervalMs:
       DEFAULT_COLLECTION_CONFIG.defaultPollingIntervalMs,
   });
@@ -144,6 +144,9 @@ export default defineBackground(() => {
     runRepository,
     config: DEFAULT_COLLECTION_CONFIG,
     defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
+    dispatchAdditional: (options): Promise<void> => !options.sourceIds || options.sourceIds.includes('telegram')
+      ? routeTelegramMessage.runScheduled(options.forceImmediate || options.ignoreDueCheck || false)
+      : Promise.resolve(),
   });
   const lifecycle = new CollectionLifecycleManager({
     orchestrator,
@@ -152,6 +155,12 @@ export default defineBackground(() => {
     sourceStateRepository,
     runRepository,
     defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
+    additionalNextRunAt: (): Promise<number | null> => routeTelegramMessage.nextRunAt(),
+    updateAdditionalSourceEnabled: async (sourceId, enabled): Promise<boolean> => {
+      if (sourceId !== 'telegram') return false;
+      await routeTelegramMessage.setEnabled(enabled);
+      return true;
+    },
   });
 
   const routeMessage = createMessageRouter({
@@ -183,21 +192,15 @@ export default defineBackground(() => {
       if (status.desiredState !== 'running' || record.source === 'zalo') {
         return false;
       }
-      const config = record.source === 'facebook'
-        ? await settingsRepository.getOrDefault(
+      if (record.source === 'telegram') {
+        const config = await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY, telegramConfigPersistedSchema, DEFAULT_TELEGRAM_CONFIG);
+        const origin = record.collectionMethod === 'public-preview' ? 'https://t.me/*' : record.collectionMethod === 'dom' ? 'https://web.telegram.org/*' : 'https://api.telegram.org/*';
+        return telegramRecordAllowed(config, record) && await browser.permissions.contains({ origins: [origin] });
+      }
+      const config = await settingsRepository.getOrDefault(
             'facebook.config',
             facebookConfigPersistedSchema,
             { enabled: true, targets: [], lastSuccessfulAt: null },
-          )
-        : await settingsRepository.getOrDefault(
-            'telegram.config',
-            telegramConfigPersistedSchema,
-            {
-              enabled: true,
-              methodPreference: 'hybrid',
-              targets: [],
-              lastSuccessfulAt: null,
-            },
           );
       return config.enabled && config.targets.some((target) =>
         target.containerId === record.containerId &&
@@ -219,16 +222,14 @@ export default defineBackground(() => {
       if (globalState !== 'running') {
         return false;
       }
-      const config = record.source === 'facebook'
-        ? await settingsRepository.getOrDefault(
+      if (record.source === 'telegram') {
+        const config = await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY, telegramConfigPersistedSchema, DEFAULT_TELEGRAM_CONFIG);
+        return telegramRecordAllowed(config, record);
+      }
+      const config = await settingsRepository.getOrDefault(
             FACEBOOK_CONFIG_STORAGE_KEY,
             facebookConfigPersistedSchema,
             DEFAULT_FACEBOOK_CONFIG,
-          )
-        : await settingsRepository.getOrDefault(
-            TELEGRAM_CONFIG_STORAGE_KEY,
-            telegramConfigPersistedSchema,
-            DEFAULT_TELEGRAM_CONFIG,
           );
       return config.enabled && config.targets.some((target) =>
         target.containerId === record.containerId &&
@@ -254,6 +255,9 @@ export default defineBackground(() => {
     tokenStore: telegramTokenStore,
     client: telegramClient,
     adapter: telegramAdapter,
+    ingestor: socialIngestor,
+    hasHostPermission: (origin) => browser.permissions.contains({ origins: [origin] }),
+    reconcileSchedule: async (): Promise<string | null> => scheduler.reconcile((await lifecycle.getStatus()).desiredState === 'running'),
     targetRegistry: socialTargetRegistry,
     settingsRepository,
     recordRepository,
@@ -343,7 +347,7 @@ export default defineBackground(() => {
                   ? telegramConfig.enabled
                   : zaloConfig.enabled;
             socialTargetRegistry.replaceSource('facebook', facebookConfig.targets, facebookConfig.enabled);
-            socialTargetRegistry.replaceSource('telegram', telegramConfig.targets, telegramConfig.enabled);
+            socialTargetRegistry.replaceSource('telegram', telegramAuthorizedTargets(telegramConfig), telegramConfig.enabled);
             socialTargetRegistry.replaceSource('zalo', zaloConfig.targets, zaloConfig.enabled);
             const globalStatus = await lifecycle.getStatus();
             if (globalStatus.desiredState !== 'running') {

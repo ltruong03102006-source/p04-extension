@@ -9,6 +9,7 @@ export const telegramChatSchema = z
     id: z.number().int(),
     type: z.enum(['private', 'group', 'supergroup', 'channel']),
     title: z.string().optional(),
+    username: z.string().optional(),
   })
   .passthrough();
 
@@ -151,6 +152,7 @@ export class TelegramBotClient {
     try {
       response = await this.fetchImpl(url.toString(), {
         method: 'GET',
+        redirect: 'error',
         signal: timeoutController.signal,
       });
     } catch (error) {

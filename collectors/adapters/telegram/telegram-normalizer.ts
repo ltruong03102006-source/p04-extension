@@ -61,7 +61,7 @@ export const normalizeTelegramUpdate = (
   }
 
   const { message, recordType, isEdited } = extracted;
-  if (message.chat.type === 'private') {
+  if (message.chat.type === 'private' || !Number.isSafeInteger(message.message_id) || message.message_id <= 0 || !Number.isSafeInteger(message.chat.id) || message.chat.id >= 0) {
     return null;
   }
 

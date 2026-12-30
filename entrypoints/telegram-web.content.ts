@@ -9,7 +9,7 @@ import {
 import type { SocialRecord } from '@/core/contracts';
 
 const DEBOUNCE_MS = 1_000;
-const MESSAGE_ID_REGEX = /^\d+(?:\.\d+)?$/;
+const MESSAGE_ID_REGEX = /^[1-9]\d*$/;
 
 const parseConversationFromHash = (
   hash: string,
@@ -149,8 +149,7 @@ const extractRecordFromItem = (
 
   const isChannel =
     commentButton !== null ||
-    viewsNode !== null ||
-    peerId.startsWith('-100');
+    viewsNode !== null;
   const chatType: TelegramWebChatType = isChannel
     ? 'channel'
     : 'supergroup';

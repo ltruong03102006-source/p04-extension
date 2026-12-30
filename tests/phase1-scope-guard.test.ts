@@ -138,7 +138,7 @@ describe('Phase 1 authorization scope regression', () => {
     expect(verifySocialDomScope({...payload, events: [{...event, source: 'telegram'}]}, sender, EXT_ID)).toBeNull();
     expect(verifySocialDomScope({...payload, events: [{...event, collectionMethod: 'official-api'}]}, sender, EXT_ID)).toBeNull();
 
-    const telegramEvent = { source: 'telegram', containerId: '-1001', collectionMethod: 'dom', sourceUrl: null } as const;
+    const telegramEvent = { source: 'telegram', containerId: '-1001', collectionMethod: 'dom', sourceUrl: 'https://web.telegram.org/a/#-1001_42?msg=42' } as const;
     const telegram = { source: 'telegram', containerId: '-1001', pageUrl: 'https://web.telegram.org/a/#-1001_42', events: [telegramEvent] } as const;
     expect(verifySocialDomScope(telegram, {...sender, url: 'https://web.telegram.org/a/#-1001'}, EXT_ID)).not.toBeNull();
     expect(verifySocialDomScope(telegram, {...sender, url: 'https://web.telegram.org/a/#-1002'}, EXT_ID)).toBeNull();

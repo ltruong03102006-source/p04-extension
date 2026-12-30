@@ -1,6 +1,8 @@
 import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { TelegramBotClient, TelegramSourceAdapter } from '@/collectors/adapters/telegram';
-import type { AuthorizedSocialTargetRegistry } from '@/collectors/social';
+import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor } from '@/collectors/social';
+import { isoUtcTimestampSchema } from '@/core/validation';
+import { TELEGRAM_LAST_SUCCESS_KEY, TelegramRuntime, normalizeTelegramPublicUsername, telegramAuthorizedTargets, verifyTelegramPublicPeer } from './telegram-runtime';
 import {
   createStructuredError,
   structuredErrorSchema,
@@ -12,10 +14,6 @@ import type {
 } from '@/persistence';
 import type { TelegramSessionTokenStore } from '../auth';
 import {
-  COLLECTION_DESIRED_STATE_KEY,
-  desiredCollectionStateSchema,
-} from '@/collectors/policies';
-import {
   createErrorResponse,
   createSuccessResponse,
   isTrustedExtensionSender,
@@ -24,7 +22,6 @@ import {
   type MessageSenderInfo,
   type TelegramApiConnectionState,
   type TelegramConfigPersisted,
-  type TelegramRunResultData,
   type TelegramStatusData,
   type TelegramTestConnectionData,
 } from '../messaging';
@@ -35,6 +32,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramConfigPersisted = {
   enabled: true,
   methodPreference: 'hybrid',
   targets: [],
+  publicChannelUsernames: {},
   lastSuccessfulAt: null,
 };
 
@@ -48,6 +46,10 @@ export interface TelegramHandlerDeps {
   readonly recordRepository: FinancialRecordRepository;
   readonly ensureDatabaseReady: () => Promise<void>;
   readonly now?: () => number;
+  readonly ingestor?: BoundedSocialEventIngestor;
+  readonly publicFetch?: typeof fetch;
+  readonly hasHostPermission?: (origin: string) => Promise<boolean>;
+  readonly reconcileSchedule?: () => Promise<unknown>;
 }
 
 const mapErrorToConnectionState = (
@@ -83,7 +85,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       DEFAULT_TELEGRAM_CONFIG,
     );
     const targets = config.targets.filter((target) => target.source === 'telegram');
-    deps.targetRegistry.replaceSource('telegram', targets, config.enabled);
+    deps.targetRegistry.replaceSource('telegram', telegramAuthorizedTargets({ ...config, targets }), config.enabled);
     return { ...config, targets };
   };
 
@@ -91,6 +93,20 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
     config: TelegramConfigPersisted,
   ): Promise<void> => {
     await deps.settingsRepository.set(TELEGRAM_CONFIG_STORAGE_KEY, config);
+    await deps.reconcileSchedule?.();
+  };
+
+  const runtime = new TelegramRuntime({
+    loadConfig, hasToken: () => deps.tokenStore.hasToken(), client: deps.client, adapter: deps.adapter,
+    targetRegistry: deps.targetRegistry, settings: deps.settingsRepository, now,
+    ...(deps.ingestor ? { ingestor: deps.ingestor } : {}),
+    ...(deps.publicFetch ? { publicFetch: deps.publicFetch } : {}),
+    ...(deps.hasHostPermission ? { hasHostPermission: deps.hasHostPermission } : {}),
+  });
+
+  const setEnabled = async (enabled: boolean): Promise<void> => {
+    const config = await loadConfig();
+    await saveConfig({ ...config, enabled });
   };
 
   const buildStatus = async (): Promise<TelegramStatusData> => {
@@ -126,15 +142,16 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       botName: hasToken ? botName : null,
       botUsername: hasToken ? botUsername : null,
       targets: config.targets,
+      publicChannelUsernames: config.publicChannelUsernames,
       recordCount: allTg,
       postCount: posts.total,
       messageCount: messages.total,
-      lastSuccessfulAt: config.lastSuccessfulAt,
+      lastSuccessfulAt: await deps.settingsRepository.getOrDefault(TELEGRAM_LAST_SUCCESS_KEY, isoUtcTimestampSchema.nullable(), config.lastSuccessfulAt),
       lastError,
     };
   };
 
-  return async (
+  const handler = async (
     rawMessage: unknown,
     sender: MessageSenderInfo,
   ): Promise<unknown | null> => {
@@ -162,11 +179,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
         }
 
         case 'telegram.set_enabled': {
-          const config = await loadConfig();
-          await saveConfig({
-            ...config,
-            enabled: message.payload.enabled,
-          });
+          await setEnabled(message.payload.enabled);
           return createSuccessResponse(await buildStatus());
         }
 
@@ -181,6 +194,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
 
         case 'telegram.save_token': {
           await deps.tokenStore.setToken(message.payload.token);
+          await deps.reconcileSchedule?.();
           apiConnectionState = 'not_configured';
           botName = null;
           botUsername = null;
@@ -190,6 +204,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
 
         case 'telegram.remove_token': {
           await deps.tokenStore.clearToken();
+          await deps.reconcileSchedule?.();
           apiConnectionState = 'not_configured';
           botName = null;
           botUsername = null;
@@ -262,10 +277,17 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
         }
 
         case 'telegram.upsert_target': {
+          let publicUsername: string | null = null;
+          let containerId = message.payload.containerId.trim().replace(/^#/, '');
+          if (message.payload.preferredMethod === 'public-preview') {
+            publicUsername = normalizeTelegramPublicUsername(containerId);
+            if (message.payload.containerType !== 'channel' || publicUsername === null || !await deps.tokenStore.hasToken() ||
+              (deps.hasHostPermission && !await deps.hasHostPermission('https://api.telegram.org/*'))) {
+              throw createStructuredError({ code: 'TELEGRAM_PUBLIC_IDENTITY_UNVERIFIED', category: 'PERMISSION_DENIED', message: 'Public Preview requires a public channel username and Bot identity verification.', sourceId: 'telegram', retryable: false });
+            }
+            containerId = await verifyTelegramPublicPeer(deps.client, publicUsername);
+          }
           const config = await loadConfig();
-          const containerId = message.payload.containerId
-            .trim()
-            .replace(/^#/, '');
           const existing = config.targets.find(
             (target) => target.containerId === containerId,
           );
@@ -288,8 +310,11 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
                 : 'access_restricted'
               : 'disabled',
           };
+          const publicChannelUsernames = { ...config.publicChannelUsernames };
+          if (publicUsername !== null) publicChannelUsernames[containerId] = publicUsername;
+          else delete publicChannelUsernames[containerId];
           await saveConfig({
-            ...config,
+            ...config, publicChannelUsernames,
             targets: [
               ...config.targets.filter((item) => item.containerId !== containerId),
               target,
@@ -304,79 +329,17 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
           const targets = config.targets.filter(
             (item) => item.containerId !== targetId,
           );
-          await saveConfig({ ...config, targets });
+          const publicChannelUsernames = { ...config.publicChannelUsernames };
+          delete publicChannelUsernames[targetId];
+          await saveConfig({ ...config, targets, publicChannelUsernames });
           return createSuccessResponse(await buildStatus());
         }
 
         case 'telegram.run_now': {
-          const config = await loadConfig();
-          const globalState = await deps.settingsRepository.getOrDefault(
-            COLLECTION_DESIRED_STATE_KEY,
-            desiredCollectionStateSchema,
-            'running',
-          );
-          if (globalState !== 'running') {
-            throw createStructuredError({
-              code: 'COLLECTION_DISABLED',
-              category: 'PERMISSION_DENIED',
-              message: 'Global collection is not running.',
-              sourceId: 'telegram',
-              retryable: false,
-            });
-          }
-          if (!config.enabled) {
-            throw createStructuredError({
-              code: 'SOURCE_DISABLED',
-              category: 'PERMISSION_DENIED',
-              message: 'Telegram source is disabled.',
-              sourceId: 'telegram',
-              retryable: false,
-            });
-          }
-          if (!config.targets.some((target) =>
-            deps.targetRegistry.isAuthorizedForMethod('telegram', target.containerId, 'official-api'),
-          )) {
-            throw createStructuredError({
-              code: 'SCOPE_NOT_ALLOWED',
-              category: 'PERMISSION_DENIED',
-              message: 'No approved Telegram Bot target is enabled.',
-              sourceId: 'telegram',
-              retryable: false,
-            });
-          }
-          const hasToken = await deps.tokenStore.hasToken();
-          if (!hasToken) {
-            throw createStructuredError({
-              code: 'TELEGRAM_NOT_CONFIGURED',
-              category: 'PERMISSION_DENIED',
-              message: 'Telegram Bot Token is not configured.',
-              sourceId: 'telegram',
-              retryable: false,
-            });
-          }
-          const result = await deps.adapter.pollUpdates();
-          const finishedIso = new Date(now()).toISOString();
-          lastError = result.ingestion.errors[0] ?? null;
-          if (result.checkpointCommitted || result.ingestion.insertedCount > 0) {
-            await saveConfig({
-              ...config,
-              lastSuccessfulAt: finishedIso,
-            });
-          }
-          const data: TelegramRunResultData = {
-            receivedCount: result.fetchedUpdates,
-            acceptedCount: result.ingestion.acceptedCount,
-            rejectedCount: result.ingestion.rejectedCount + result.skippedUpdates,
-            quarantinedCount: result.ingestion.quarantinedCount,
-            fetchedUpdates: result.fetchedUpdates,
-            skippedUpdates: result.skippedUpdates,
-            insertedCount: result.ingestion.insertedCount,
-            updatedCount: result.ingestion.updatedCount,
-            unchangedCount: result.ingestion.unchangedCount,
-            failedCount: result.ingestion.failedCount,
-            checkpointCommitted: result.checkpointCommitted,
-          };
-          return createSuccessResponse(data);
+          const outcome = await runtime.run();
+          lastError = outcome.error;
+          await deps.reconcileSchedule?.();
+          return createSuccessResponse(outcome.result);
         }
       }
     } catch (error) {
@@ -397,4 +360,19 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       return createErrorResponse(structured);
     }
   };
+  return Object.assign(handler, {
+    setEnabled,
+    nextRunAt: () => runtime.nextRunAt(),
+    runScheduled: async (force = false): Promise<void> => {
+      const due = await runtime.nextRunAt();
+      if (due === null || (!force && due > now())) return;
+      try {
+        const outcome = await runtime.run();
+        lastError = outcome.error;
+      } catch (failure) {
+        const parsed = structuredErrorSchema.safeParse(failure);
+        if (parsed.success) lastError = parsed.data;
+      }
+    },
+  });
 };

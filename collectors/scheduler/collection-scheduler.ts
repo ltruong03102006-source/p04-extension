@@ -10,6 +10,7 @@ export interface CollectionSchedulerDeps {
   readonly listStates: () => Promise<readonly SourceStateEntity[]>;
   readonly defaultPollingIntervalMs: number;
   readonly now?: () => number;
+  readonly additionalNextRunAt?: () => Promise<number | null>;
 }
 
 export class CollectionScheduler {
@@ -27,13 +28,8 @@ export class CollectionScheduler {
 
     const states = await this.deps.listStates();
     const eligible = states.filter((state) => state.enabled);
-    if (eligible.length === 0) {
-      await this.deps.alarmScheduler.clear();
-      return null;
-    }
-
     const currentNow = this.now();
-    let earliestMs: number | null = null;
+    let earliestMs = await this.deps.additionalNextRunAt?.() ?? null;
 
     for (const state of eligible) {
       const nextRunMs = state.nextRunAt

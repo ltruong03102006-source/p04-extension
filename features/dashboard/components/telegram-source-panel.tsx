@@ -49,7 +49,7 @@ export const TelegramSourcePanel = () => {
   const [targetName, setTargetName] = useState('');
   const [targetId, setTargetId] = useState('');
   const [targetType, setTargetType] = useState<'channel' | 'group'>('channel');
-  const [targetMethod, setTargetMethod] = useState<'official-api' | 'dom'>(
+  const [targetMethod, setTargetMethod] = useState<'official-api' | 'dom' | 'public-preview'>(
     'dom',
   );
 
@@ -144,7 +144,7 @@ export const TelegramSourcePanel = () => {
       return;
     }
     setInfoText(
-      `Đã lấy ${res.data.fetchedUpdates} updates · Thêm mới: ${res.data.insertedCount} · Cập nhật: ${res.data.updatedCount}.`,
+      `Đã nhận ${res.data.receivedCount} bản ghi · Thêm mới: ${res.data.insertedCount} · Cập nhật: ${res.data.updatedCount} · Lỗi: ${res.data.failedCount}.`,
     );
     await refreshStatus();
   };
@@ -172,7 +172,7 @@ export const TelegramSourcePanel = () => {
     setTargetId('');
     setTargetName('');
     setInfoText(
-      'Đã thêm target. Extension sẽ tự thu thập khi Telegram Web đang mở; Bot API có thể chạy bằng nút thu thập ngay.',
+      'Đã thêm target. Web DOM cần mở đúng nhóm; Bot API và Public Preview chạy theo lịch hoặc thu thập ngay.',
     );
   };
 
@@ -281,7 +281,7 @@ export const TelegramSourcePanel = () => {
                 void handleRunNow();
               }}
             >
-              Thu thập API ngay
+              Thu thập Telegram ngay
             </button>
             <a
               href="https://web.telegram.org/a/"
@@ -311,7 +311,7 @@ export const TelegramSourcePanel = () => {
                 if (
                   value === 'hybrid' ||
                   value === 'official-api' ||
-                  value === 'dom'
+                  value === 'dom' || value === 'public-preview'
                 ) {
                   void handleMethodChange(value);
                 }
@@ -320,6 +320,7 @@ export const TelegramSourcePanel = () => {
               <option value="hybrid">Hybrid (ưu tiên Official API)</option>
               <option value="official-api">Official Bot API</option>
               <option value="dom">Telegram Web A (DOM)</option>
+              <option value="public-preview">Telegram Public Preview</option>
             </select>
           </div>
 
@@ -389,7 +390,7 @@ export const TelegramSourcePanel = () => {
             <input
               type="text"
               className="input"
-              placeholder="Chat ID (ví dụ: -1001234567890)"
+              placeholder={targetMethod === 'public-preview' ? '@channelusername' : 'Chat ID (-1001234567890)'}
               value={targetId}
               onChange={(event) => setTargetId(event.target.value)}
             />
@@ -413,12 +414,13 @@ export const TelegramSourcePanel = () => {
                   setTargetMethod(
                     event.target.value === 'official-api'
                       ? 'official-api'
-                      : 'dom',
+                      : event.target.value === 'public-preview' ? 'public-preview' : 'dom',
                   )
                 }
               >
                 <option value="dom">Web DOM</option>
                 <option value="official-api">Bot API</option>
+                <option value="public-preview">Public Preview (kênh công khai, xác minh qua Bot)</option>
               </select>
             </div>
             <button
@@ -446,7 +448,7 @@ export const TelegramSourcePanel = () => {
                       {target.displayName} ({target.containerType})
                     </span>
                     <span className="row-sub">
-                      {target.containerId} · {target.preferredMethod} ·{' '}
+                      {status?.publicChannelUsernames[target.containerId] ? '@' + status.publicChannelUsernames[target.containerId] + ' · ' : ''}{target.containerId} · {target.preferredMethod} ·{' '}
                       {target.permissionStatus}
                     </span>
                   </div>

@@ -119,7 +119,8 @@ export const parseTelegramPublicChannelHtml = (
     if (!rawChannel || !postId) {
       continue;
     }
-    const externalId = `${rawChannel}/${postId}`;
+    const scopedChannel = rawChannel.toLowerCase() === channelUsername.toLowerCase() ? channelUsername : rawChannel;
+    const externalId = `${scopedChannel}/${postId}`;
     if (seen.has(externalId)) {
       continue;
     }
@@ -160,13 +161,13 @@ export const parseTelegramPublicChannelHtml = (
     results.push({
       externalId,
       postId,
-      channelUsername: rawChannel || channelUsername,
+      channelUsername: scopedChannel,
       channelTitle,
       content,
       publishedAt,
       viewCount,
       imageUrls,
-      canonicalUrl: `${TELEGRAM_PUBLIC_BASE_URL}/${rawChannel}/${postId}`,
+      canonicalUrl: `${TELEGRAM_PUBLIC_BASE_URL}/${scopedChannel}/${postId}`,
     });
   }
 

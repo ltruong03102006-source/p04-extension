@@ -101,7 +101,7 @@ export const upsertTelegramTarget = (payload: {
   readonly containerType: 'group' | 'channel';
   readonly displayName: string;
   readonly enabled: boolean;
-  readonly preferredMethod: 'official-api' | 'dom';
+  readonly preferredMethod: 'official-api' | 'dom' | 'public-preview';
 }): Promise<MessageResponse<TelegramStatusData>> =>
   sendTelegramMessage(
     { type: 'telegram.upsert_target', payload },

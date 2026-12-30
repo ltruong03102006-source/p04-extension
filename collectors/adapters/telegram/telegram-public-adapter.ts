@@ -6,8 +6,9 @@ import {
   financialRecordSchema,
   type FinancialRecord,
   type RawSourceRecord,
+  type SocialRecord,
 } from '@/core/contracts';
-import { createValidationError } from '@/core/errors';
+import { createStructuredError, createValidationError } from '@/core/errors';
 import { isoUtcTimestampSchema, safeHttpUrlSchema } from '@/core/validation';
 import type {
   CollectionContext,
@@ -74,7 +75,7 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
 
   constructor(options: TelegramPublicSourceAdapterOptions = {}) {
     this.channels = options.channels ?? [];
-    this.perChannelLimit = Math.max(1, Math.min(20, options.perChannelLimit ?? 3));
+    this.perChannelLimit = Math.max(1, Math.min(20, options.perChannelLimit ?? 20));
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -101,7 +102,22 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
       }
       const url = `${TELEGRAM_PUBLIC_BASE_URL}/s/${encodeURIComponent(channel)}`;
       try {
-        const response = await this.fetchImpl(url, { signal: context.signal });
+        const response = await this.fetchImpl(url, { signal: context.signal, redirect: 'error' });
+        if (
+          response.redirected ||
+          (response.url.length > 0 && new URL(response.url).origin !== TELEGRAM_PUBLIC_BASE_URL)
+        ) {
+          lastError = new Error(
+            'Telegram public channel request redirected outside the trusted origin.',
+          );
+          continue;
+        }
+        if (response.status === 429) {
+          const retryAfter = response.headers.get('Retry-After');
+          const seconds = retryAfter === null ? NaN : Number(retryAfter);
+          const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter ?? '') - Date.now();
+          throw createStructuredError({code:'TELEGRAM_PUBLIC_RATE_LIMITED',category:'RATE_LIMITED',message:'Telegram Public Preview rate limited.',sourceId:this.id,retryable:true,context:{retryAfterMs: Number.isFinite(delay) ? Math.max(60_000, delay) : 60_000}});
+        }
         if (!response.ok) {
           lastError = new Error(
             `Telegram public preview returned HTTP ${response.status} for ${channel}.`,
@@ -206,7 +222,7 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
       updatedAt: null,
       collectedAt: rawRecord.collectedAt,
       sourceUrl: payload.canonicalUrl,
-      collectionMethod: 'official-api',
+      collectionMethod: 'public-preview',
       identityConfidence: 'high',
       metadata: {
         collectionStrategy: 'public-preview',
@@ -237,6 +253,16 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
       };
     }
     return result;
+  }
+
+  toVerifiedSocialRecord(rawRecord: RawSourceRecord, verifiedPeerId: string): SocialRecord | null {
+    if (!/^-\d+$/.test(verifiedPeerId)) return null;
+    const quality = this.evaluateQuality(rawRecord, null, rawRecord.collectedAt);
+    if (quality.decision === 'rejected' || !quality.record) return null;
+    const record = quality.record;
+    const payload = telegramPublicPayloadSchema.parse(rawRecord.rawPayload);
+    const identity = { source: 'telegram' as const, type: 'post' as const, containerId: verifiedPeerId, externalId: payload.postId };
+    return { ...record, ...identity, id: buildSocialStableKey(identity), metadata: { ...record.metadata, publicChannelUsername: payload.channelUsername } };
   }
 
   normalize(rawRecord: RawSourceRecord): FinancialRecord {

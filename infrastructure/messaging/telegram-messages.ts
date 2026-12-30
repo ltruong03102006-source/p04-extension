@@ -11,6 +11,7 @@ export const telegramMethodPreferenceSchema = z.enum([
   'hybrid',
   'official-api',
   'dom',
+  'public-preview',
 ]);
 
 export type TelegramMethodPreference = z.infer<
@@ -39,6 +40,7 @@ export const telegramStatusDataSchema = z
     botName: z.string().nullable(),
     botUsername: z.string().nullable(),
     targets: z.array(authorizedSocialTargetSchema),
+    publicChannelUsernames: z.record(z.string(), z.string()).default({}),
     recordCount: z.number().int().nonnegative(),
     messageCount: z.number().int().nonnegative(),
     postCount: z.number().int().nonnegative(),
@@ -137,6 +139,7 @@ export const telegramConfigPersistedSchema = z
     enabled: z.boolean(),
     methodPreference: telegramMethodPreferenceSchema,
     targets: z.array(authorizedSocialTargetSchema),
+    publicChannelUsernames: z.record(z.string(), z.string()).default({}),
     lastSuccessfulAt: isoUtcTimestampSchema.nullable(),
   })
   .strict();

@@ -239,6 +239,9 @@ export const createMessageRouter = (deps: MessageRouterDependencies) => {
             totalVersions: stats.totalVersions,
             totalCheckpoints: stats.totalCheckpoints,
             recordsBySource: stats.recordsBySource,
+            verifiedRecordsBySource: stats.verifiedRecordsBySource,
+            heldSocialCount: stats.heldSocialCount,
+            quarantineCount: stats.quarantineCount,
             estimate: stats.estimate,
             checkedAt: stats.checkedAt,
           };

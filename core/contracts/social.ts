@@ -11,6 +11,7 @@ import {
 } from './record';
 
 export const SOCIAL_RECORD_SCHEMA_VERSION = 1;
+export const SOCIAL_INGESTION_VERIFICATION_VERSION = 1;
 
 export const socialSourceIdSchema = z.enum(['facebook', 'zalo', 'telegram']);
 export type SocialSourceId = z.infer<typeof socialSourceIdSchema>;
@@ -134,6 +135,13 @@ export const buildSocialStableKey = (input: SocialIdentityInput): string => {
     return `${input.source}:${input.type}:${scope}:url:${url}`;
   }
   return `${input.source}:${input.type}:${scope}:unresolved`;
+};
+
+export const isVerifiedDeliveryRecord = (record: Pick<FinancialRecord, 'sourceId' | 'metadata'>): boolean => {
+  if (!socialSourceIdSchema.safeParse(record.sourceId).success) return true;
+  return record.metadata['socialVerificationVersion'] === SOCIAL_INGESTION_VERIFICATION_VERSION &&
+    record.metadata['identityConfidence'] === 'high' && record.metadata['socialQualityDecision'] === 'accepted' &&
+    typeof record.metadata['socialQualityPolicyVersion'] === 'number' && record.metadata['socialQualityPolicyVersion'] >= 2;
 };
 
 export const toFinancialRecordFromSocial = (

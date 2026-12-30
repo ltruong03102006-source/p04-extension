@@ -1,4 +1,4 @@
-import type { ContentType, FinancialRecord } from '@/core/contracts';
+import { isVerifiedDeliveryRecord, type ContentType, type FinancialRecord } from '@/core/contracts';
 import { createStructuredError, type StructuredError } from '@/core/errors';
 import {
   toCollectionEvent,
@@ -8,6 +8,7 @@ import {
   type DexieFinancialRecordRepository,
   type DexieOutboxRepository,
   type ExportBatchEntity,
+  type OutboxEventEntity,
 } from '@/persistence';
 import {
   DELIVERY_BATCH_SCHEMA_VERSION,
@@ -67,6 +68,7 @@ export interface DeliveryDispatcherDependencies {
   readonly leaseDurationMs?: number;
   readonly now?: () => number;
   readonly createBatchId?: () => string;
+  readonly excludeMock?: boolean;
 }
 
 let batchCounter = 0;
@@ -83,6 +85,24 @@ export class DeliveryDispatcher {
     this.now = deps.now ?? (() => Date.now());
     this.createBatchId =
       deps.createBatchId ?? (() => `batch_${this.now()}_${(batchCounter += 1)}`);
+  }
+
+  private isEligible(record: FinancialRecord): boolean {
+    return isVerifiedDeliveryRecord(record) && (!this.deps.excludeMock || record.sourceId !== 'mock');
+  }
+
+  private async selectPending(sinkId: string, batchSize: number, filter?: ExportFilter, onlyFailed = false): Promise<readonly OutboxEventEntity[]> {
+    const states = new Map((await this.deps.deliveryStateRepository.listBySink(sinkId)).map((row) => [row.eventId,row]));
+    return this.deps.outboxRepository.list({
+      ...(filter?.sourceId !== undefined ? {sourceId:filter.sourceId} : {}),
+      ...(filter?.contentType !== undefined ? {contentType:filter.contentType} : {}),
+      ...(filter?.fromDate !== undefined ? {fromDate:filter.fromDate} : {}),
+      ...(filter?.toDate !== undefined ? {toDate:filter.toDate} : {}),
+      limit:batchSize,
+    }, (event) => {
+      const state = states.get(event.eventId);
+      return this.isEligible(event.payload) && state?.status !== 'delivered' && state?.status !== 'processing' && (!onlyFailed || state?.status === 'failed');
+    });
   }
 
   async recoverInterrupted(
@@ -109,44 +129,7 @@ export class DeliveryDispatcher {
       nowIso,
     );
 
-    const existingStates = await this.deps.deliveryStateRepository.listBySink(
-      input.sink.id,
-    );
-    const deliveredSet = new Set<string>();
-    const failedSet = new Set<string>();
-    for (const row of existingStates) {
-      if (row.status === 'delivered') {
-        deliveredSet.add(row.eventId);
-      } else if (row.status === 'failed') {
-        failedSet.add(row.eventId);
-      }
-    }
-
-    const candidates = await this.deps.outboxRepository.list({
-      ...(input.filter?.sourceId !== undefined
-        ? { sourceId: input.filter.sourceId }
-        : {}),
-      ...(input.filter?.contentType !== undefined
-        ? { contentType: input.filter.contentType }
-        : {}),
-      ...(input.filter?.fromDate !== undefined
-        ? { fromDate: input.filter.fromDate }
-        : {}),
-      ...(input.filter?.toDate !== undefined
-        ? { toDate: input.filter.toDate }
-        : {}),
-      limit: batchSize,
-    });
-
-    const eligible = candidates.filter((event) => {
-      if (deliveredSet.has(event.eventId)) {
-        return false;
-      }
-      if (input.onlyFailed) {
-        return failedSet.has(event.eventId);
-      }
-      return true;
-    });
+    const eligible = await this.selectPending(input.sink.id, batchSize, input.filter, input.onlyFailed);
 
     if (eligible.length === 0) {
       return {
@@ -280,43 +263,7 @@ export class DeliveryDispatcher {
     );
 
     await this.deps.deliveryStateRepository.recoverInterrupted(sinkId, nowIso);
-    const existingStates =
-      await this.deps.deliveryStateRepository.listBySink(sinkId);
-    const deliveredSet = new Set<string>();
-    const failedSet = new Set<string>();
-    for (const row of existingStates) {
-      if (row.status === 'delivered') {
-        deliveredSet.add(row.eventId);
-      } else if (row.status === 'failed') {
-        failedSet.add(row.eventId);
-      }
-    }
-
-    const candidates = await this.deps.outboxRepository.list({
-      ...(input.filter?.sourceId !== undefined
-        ? { sourceId: input.filter.sourceId }
-        : {}),
-      ...(input.filter?.contentType !== undefined
-        ? { contentType: input.filter.contentType }
-        : {}),
-      ...(input.filter?.fromDate !== undefined
-        ? { fromDate: input.filter.fromDate }
-        : {}),
-      ...(input.filter?.toDate !== undefined
-        ? { toDate: input.filter.toDate }
-        : {}),
-      limit: batchSize,
-    });
-
-    const eligible = candidates.filter((event) => {
-      if (deliveredSet.has(event.eventId)) {
-        return false;
-      }
-      if (input.onlyFailed) {
-        return failedSet.has(event.eventId);
-      }
-      return true;
-    });
+    const eligible = await this.selectPending(sinkId, batchSize, input.filter, input.onlyFailed);
 
     if (eligible.length === 0) {
       return {
@@ -386,7 +333,7 @@ export class DeliveryDispatcher {
 
     return {
       batch: batchEntity,
-      exportedCount: claimedEvents.length,
+      exportedCount: meta.result.acceptedEventIds.length,
       result: meta.result,
       error: meta.result.error,
     };
@@ -407,6 +354,8 @@ export class DeliveryDispatcher {
       const page = await this.deps.recordRepository.query({
         offset,
         limit: pageSize,
+        verifiedOnly: true,
+        excludeMock: this.deps.excludeMock ?? false,
         ...(input.filter?.sourceId !== undefined
           ? { sourceId: input.filter.sourceId }
           : {}),
@@ -470,7 +419,7 @@ export class DeliveryDispatcher {
         ? { toDate: input.filter.toDate }
         : {}),
       limit: input.limit ?? 500,
-    });
+    }, (event) => this.isEligible(event.payload));
     const events = outboxRows.map(toCollectionEvent);
     const deliveryBatch: DeliveryBatch = {
       schemaVersion: DELIVERY_BATCH_SCHEMA_VERSION,
@@ -554,7 +503,7 @@ export class DeliveryDispatcher {
 
     return {
       batch: batchEntity,
-      exportedCount: input.recordCount,
+      exportedCount: status === 'delivered' ? input.recordCount : 0,
       result: null,
       error,
     };
@@ -603,15 +552,14 @@ export class DeliveryDispatcher {
   async getOverview(
     sinkId: string = FILE_EXPORT_SINK_ID,
   ): Promise<DeliveryOverview> {
-    const [totalRecords, totalEvents, recentBatches] = await Promise.all([
-      this.deps.recordRepository.count(),
-      this.deps.outboxRepository.count(),
+    const [recordsPage, eligibleIds, recentBatches] = await Promise.all([
+      this.deps.recordRepository.query({limit:1,verifiedOnly:true,excludeMock:this.deps.excludeMock ?? false}),
+      this.deps.outboxRepository.eligibleEventIds((event) => this.isEligible(event.payload)),
       this.deps.exportBatchRepository.listRecent(10),
     ]);
-    const counts = await this.deps.deliveryStateRepository.getCounts(
-      sinkId,
-      totalEvents,
-    );
+    const totalRecords = recordsPage.total;
+    const totalEvents = eligibleIds.length;
+    const counts = await this.deps.deliveryStateRepository.getCounts(sinkId, totalEvents, new Set(eligibleIds));
     const lastDelivered = recentBatches.find((b) => b.status === 'delivered');
 
     return {

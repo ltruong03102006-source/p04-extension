@@ -93,6 +93,7 @@ export class DexieDeliveryStateRepository {
     await this.db.transaction('rw', this.db.deliveries, async () => {
       for (const eventId of input.eventIds) {
         const existing = await this.db.deliveries.get([eventId, input.sinkId]);
+        if (input.batchId !== null && existing && existing.batchId !== input.batchId) continue;
         const next: DeliveryStateEntity = {
           eventId,
           sinkId: input.sinkId,
@@ -149,8 +150,9 @@ export class DexieDeliveryStateRepository {
   async getCounts(
     sinkId: string,
     totalOutboxEvents: number,
+    eligibleEventIds?: ReadonlySet<string>,
   ): Promise<SinkDeliveryCounts> {
-    const rows = await this.listBySink(sinkId);
+    const rows = (await this.listBySink(sinkId)).filter((row) => !eligibleEventIds || eligibleEventIds.has(row.eventId));
     let processing = 0;
     let delivered = 0;
     let failed = 0;

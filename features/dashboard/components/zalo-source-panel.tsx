@@ -78,7 +78,7 @@ export const ZaloSourcePanel = () => {
             <span className="row-title">Zalo</span>
             <span className="row-sub">
               {status
-                ? `${status.recordCount} tin nhắn · ${status.targets.length} nhóm`
+                ? `${status.verifiedRecordCount} tin nhắn đã xác minh · ${status.targets.length} nhóm`
                 : 'Bấm Làm mới để tải trạng thái thực tế'}
             </span>
           </div>

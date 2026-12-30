@@ -57,13 +57,14 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
 
   const buildStatus = async (): Promise<ZaloStatusData> => {
     const config = await loadConfig();
-    const recordCount = await deps.recordRepository.count('zalo');
+    const [recordCount,verified] = await Promise.all([deps.recordRepository.count('zalo'),deps.recordRepository.query({sourceId:'zalo',verifiedOnly:true,limit:1})]);
     return {
       enabled: config.enabled,
       officialApiStatus: 'unavailable',
       domParserStatus: 'unverified',
       targets: config.targets,
       recordCount,
+      verifiedRecordCount:verified.total,
       lastSuccessfulAt: config.lastSuccessfulAt,
       lastError,
     };

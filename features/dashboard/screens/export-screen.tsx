@@ -48,11 +48,11 @@ export const ExportScreen = ({
       setError(response.error);
       return;
     }
-    setMessage(
-      response.data.exportedCount > 0
-        ? `Đã xuất ${response.data.exportedCount} bản ghi (${format.toUpperCase()}).`
-        : 'Không có dữ liệu phù hợp để xuất.',
-    );
+    if (response.data.error) setError(response.data.error);
+    else if (response.data.batch?.status === 'processing') setMessage(`Đang tải file (${response.data.batch.recordCount} mục). Chưa xác nhận hoàn tất.`);
+    else setMessage(response.data.exportedCount > 0
+      ? `Đã xuất ${response.data.exportedCount} ${activeMode === 'snapshot' ? 'bản ghi' : 'sự kiện'} (${format.toUpperCase()}).`
+      : 'Không có dữ liệu đủ điều kiện để xuất.');
     await refreshExtensionState();
   };
 
@@ -66,7 +66,9 @@ export const ExportScreen = ({
       setError(response.error);
       return;
     }
-    setMessage(`Đã thử lại ${response.data.exportedCount} sự kiện lỗi.`);
+    if (response.data.error) setError(response.data.error);
+    else if (response.data.batch?.status === 'processing') setMessage('Đang tải lại file; chưa xác nhận hoàn tất.');
+    else setMessage(`Đã xuất lại ${response.data.exportedCount} sự kiện.`);
     await refreshExtensionState();
   };
 
@@ -93,6 +95,7 @@ export const ExportScreen = ({
         <KpiCard label="Đã xuất" value={overview?.deliveredCount ?? 0} />
         <KpiCard label="Lỗi" value={overview?.failedCount ?? 0} />
         <KpiCard label="Tổng sự kiện" value={overview?.totalEvents ?? 0} />
+        <KpiCard label="Đang tải file" value={overview?.processingCount ?? 0} />
       </div>
 
       <section className="surface-card">
@@ -112,6 +115,9 @@ export const ExportScreen = ({
             <option value="cafef">CafeF</option>
             <option value="fireant">FireAnt</option>
             <option value="24hmoney">24HMoney</option>
+            <option value="facebook">Facebook</option>
+            <option value="telegram">Telegram</option>
+            <option value="zalo">Zalo</option>
           </select>
         </div>
 
@@ -149,7 +155,7 @@ export const ExportScreen = ({
               }
             >
               <option value="incremental">Chỉ dữ liệu mới</option>
-              <option value="snapshot">Toàn bộ dữ liệu</option>
+              <option value="snapshot">Toàn bộ dữ liệu đủ điều kiện</option>
             </select>
           </div>
         </div>
@@ -201,7 +207,7 @@ export const ExportScreen = ({
               <div key={batch.batchId} className="list-row">
                 <div className="row-text">
                   <span className="row-title">
-                    {batch.recordCount} bản ghi &middot;{' '}
+                    {batch.recordCount} {batch.mode==='snapshot'?'bản ghi':'sự kiện'} &middot;{' '}
                     {batch.format.toUpperCase()}
                   </span>
                   <span className="row-sub">

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   authorizedSocialTargetSchema,
+  SOCIAL_INGESTION_VERIFICATION_VERSION,
   buildSocialStableKey,
   socialRecordSchema,
   toFinancialRecordFromSocial,
@@ -17,6 +18,7 @@ import {
 } from '@/core/errors';
 import type { RecordPersistencePort } from '@/persistence';
 import { SocialDataQualityGate, type SocialQualityResult } from './social-quality-gate';
+import type { SocialCollectionRunRecorder } from './social-run-recorder';
 
 export interface SocialSourceCapabilities {
   readonly source: SocialSourceId;
@@ -194,6 +196,7 @@ export interface BoundedSocialEventIngestorOptions {
     record: SocialRecord,
   ) => () => Promise<boolean>;
   readonly maxBatchSize?: number;
+  readonly runRecorder?: SocialCollectionRunRecorder;
 }
 
 export class BoundedSocialEventIngestor {
@@ -211,7 +214,16 @@ export class BoundedSocialEventIngestor {
     method: SocialCollectionMethod,
     collectedAt: string,
     expectedContainerId?: string,
+    recordRun = true,
   ): Promise<SocialIngestionResult> {
+    const result = await this.ingestBatch(rawEvents,source,method,collectedAt,expectedContainerId);
+    if (recordRun && this.options.runRecorder) {
+      await this.options.runRecorder.record({sourceId:source,scopeId:expectedContainerId??'social-batch',trigger:method==='dom'?'social_event':'manual_run',startedAt:collectedAt,counts:result,error:result.errors[0]??null});
+    }
+    return result;
+  }
+
+  private async ingestBatch(rawEvents:readonly unknown[],source:SocialSourceId,method:SocialCollectionMethod,collectedAt:string,expectedContainerId?:string):Promise<SocialIngestionResult> {
     if (rawEvents.length > this.maxBatchSize) {
       return {
         receivedCount: rawEvents.length,
@@ -439,7 +451,13 @@ export class BoundedSocialEventIngestor {
           publishedAt: financialRecord.publishedAt,
           sourceUpdatedAt: financialRecord.sourceUpdatedAt,
           collectedAt,
-          metadata: financialRecord.metadata,
+          stableContentMetadata: { socialVerificationVersion: SOCIAL_INGESTION_VERIFICATION_VERSION },
+          metadata: {
+            ...financialRecord.metadata,
+            socialVerificationVersion: SOCIAL_INGESTION_VERIFICATION_VERSION,
+            socialQualityDecision: 'accepted',
+            socialQualityPolicyVersion: quality.policyVersion,
+          },
           ...(authorizationCheck ? { authorizationCheck } : {}),
         });
         seenKeys.add(stableKey);

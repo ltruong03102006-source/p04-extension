@@ -98,6 +98,7 @@ export interface CollectionRunMetricsEntity {
   readonly acceptedCount?: number;
   readonly rejectedCount?: number;
   readonly quarantinedCount?: number;
+  readonly duplicateCount?: number;
   readonly insertedCount: number;
   readonly updatedCount: number;
   readonly unchangedCount: number;
@@ -125,7 +126,8 @@ export type CollectionRunTriggerEntity =
   | 'manual_run'
   | 'scheduled_alarm'
   | 'browser_startup'
-  | 'recovery';
+  | 'recovery'
+  | 'social_event';
 
 export interface CollectionRunEntity {
   readonly runId: string;

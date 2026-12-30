@@ -36,6 +36,7 @@ import { ChromeFileDownloader } from '@/infrastructure/delivery';
 import {
   AuthorizedSocialTargetRegistry,
   BoundedSocialEventIngestor,
+  SocialCollectionRunRecorder,
 } from '@/collectors/social';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
 import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
@@ -112,6 +113,7 @@ export default defineBackground(() => {
     recordRepository,
     fileSink,
     downloader,
+    excludeMock:true,
   });
 
   const alarmScheduler = new ChromeAlarmScheduler(COLLECTION_ALARM_NAME);
@@ -145,7 +147,7 @@ export default defineBackground(() => {
     config: DEFAULT_COLLECTION_CONFIG,
     defaultScopeId: MOCK_DEFAULT_SCOPE_ID,
     dispatchAdditional: (options): Promise<void> => !options.sourceIds || options.sourceIds.includes('telegram')
-      ? routeTelegramMessage.runScheduled(options.forceImmediate || options.ignoreDueCheck || false)
+      ? routeTelegramMessage.runScheduled(options.forceImmediate || options.ignoreDueCheck || false,options.trigger)
       : Promise.resolve(),
   });
   const lifecycle = new CollectionLifecycleManager({
@@ -183,9 +185,11 @@ export default defineBackground(() => {
   });
 
   const socialTargetRegistry = new AuthorizedSocialTargetRegistry();
+  const socialRunRecorder = new SocialCollectionRunRecorder(runRepository);
   const socialIngestor = new BoundedSocialEventIngestor({
     targetRegistry: socialTargetRegistry,
     persistence: persistenceService,
+    runRecorder:socialRunRecorder,
     quarantine: socialQuarantineRepository,
     authorizeAtCommit: async (record) => {
       const status = await lifecycle.getStatus();
@@ -256,6 +260,8 @@ export default defineBackground(() => {
     client: telegramClient,
     adapter: telegramAdapter,
     ingestor: socialIngestor,
+    runRecorder:socialRunRecorder,
+    runRepository,
     hasHostPermission: (origin) => browser.permissions.contains({ origins: [origin] }),
     reconcileSchedule: async (): Promise<string | null> => scheduler.reconcile((await lifecycle.getStatus()).desiredState === 'running'),
     targetRegistry: socialTargetRegistry,
@@ -265,6 +271,7 @@ export default defineBackground(() => {
   });
   const routeFacebookMessage = createFacebookMessageHandler({
     extensionId: browser.runtime.id,
+    runRepository,
     targetRegistry: socialTargetRegistry,
     settingsRepository,
     recordRepository,

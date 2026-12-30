@@ -11,7 +11,6 @@ import {
   formatDateTime,
   getSourcePresentation,
   isRealSource,
-  isTodayIso,
   type NavTab,
 } from '../models/ui-models';
 import {
@@ -41,25 +40,28 @@ export const OverviewScreen = ({
   const realSources = (snapshot.engineStatus?.sources ?? []).filter((s) =>
     isRealSource(s.sourceId),
   );
-  const engineSourceIds = new Set(realSources.map((s) => s.sourceId));
+  const socialSources=snapshot.socialSources??[];
+  const socialIds=new Set<string>(socialSources.map((s)=>s.sourceId));
+  const sources=[...realSources.filter((s)=>!socialIds.has(s.sourceId)),...socialSources];
+  const engineSourceIds = new Set(sources.map((s) => s.sourceId));
   const extraStorageSourceIds = Object.keys(
-    snapshot.storageStats?.recordsBySource ?? {},
+    snapshot.storageStats?.verifiedRecordsBySource ?? {},
   ).filter((id) => isRealSource(id) && !engineSourceIds.has(id));
   const allDisplaySources = [
-    ...realSources.map((src) => ({
+    ...sources.map((src) => ({
       sourceId: src.sourceId,
       status: src.enabled ? src.status : 'disabled',
-      count: snapshot.storageStats?.recordsBySource[src.sourceId] ?? 0,
+      count: snapshot.storageStats?.verifiedRecordsBySource[src.sourceId] ?? 0,
     })),
     ...extraStorageSourceIds.map((sourceId) => ({
       sourceId,
-      status: 'idle',
-      count: snapshot.storageStats?.recordsBySource[sourceId] ?? 0,
+      status: 'unavailable',
+      count: snapshot.storageStats?.verifiedRecordsBySource[sourceId] ?? 0,
     })),
   ];
-  const activeSourceCount = realSources.filter((s) => s.enabled).length;
+  const activeSourceCount = sources.filter((s) => s.enabled).length;
   const totalRealRecords = computeRealRecordCount(
-    snapshot.storageStats?.recordsBySource,
+    snapshot.storageStats?.verifiedRecordsBySource,
   );
   const realRuns = snapshot.recentRuns.filter((run) =>
     isRealSource(run.sourceId),
@@ -71,11 +73,10 @@ export const OverviewScreen = ({
     }
   }
   const latestRealRuns = Array.from(latestRunsBySource.values());
-  const newTodayCount = realRuns
-    .filter((run) => isTodayIso(run.startedAt))
+  const recentInsertedCount = realRuns.slice(0,10)
     .reduce((sum, run) => sum + run.metrics.insertedCount, 0);
 
-  const lastSuccessIso = realSources
+  const lastSuccessIso = sources
     .map((s) => s.lastSuccessfulRunAt)
     .filter((v): v is string => v !== null)
     .sort()
@@ -120,14 +121,16 @@ export const OverviewScreen = ({
       )}
 
       <div className="kpi-grid">
-        <KpiCard label="Tổng bản ghi" value={totalRealRecords} hint="Dữ liệu thực" />
-        <KpiCard label="Mới hôm nay" value={newTodayCount} hint="Đã thu thập" />
+        <KpiCard label="Tổng bản ghi" value={totalRealRecords} hint="Dữ liệu đã xác minh" />
+        <KpiCard label="Mới gần đây" value={recentInsertedCount} hint="10 lượt gần nhất" />
         <KpiCard
-          label="Nguồn hoạt động"
-          value={`${activeSourceCount}/${realSources.length}`}
-          hint="Đã bật"
+          label="Nguồn đã bật"
+          value={`${activeSourceCount}/${sources.length}`}
+          hint="Theo cấu hình"
         />
-        <KpiCard label="Chờ xuất" value={pendingExport} hint="Outbox" />
+        <KpiCard label="Chờ xuất" value={pendingExport} hint="Sự kiện đủ điều kiện" />
+        <KpiCard label="Chờ rà soát" value={snapshot.storageStats?.heldSocialCount ?? 0} hint="Dữ liệu social cũ" />
+        <KpiCard label="Cách ly" value={snapshot.storageStats?.quarantineCount ?? 0} />
       </div>
 
       <section className="surface-card">
@@ -252,8 +255,10 @@ export const OverviewScreen = ({
               const meta = getSourcePresentation(run.sourceId);
               const inserted = run.metrics.insertedCount;
               const updated = run.metrics.updatedCount;
-              const skipped = run.metrics.unchangedCount;
+              const skipped = run.metrics.unchangedCount + run.metrics.duplicateCount;
               const failed = run.metrics.failedCount;
+              const rejected = run.metrics.rejectedCount;
+              const quarantined = run.metrics.quarantinedCount;
               return (
                 <div key={run.runId} className="list-row">
                   <div className="row-text">
@@ -271,6 +276,8 @@ export const OverviewScreen = ({
                       {formatDateTime(run.startedAt)}
                       {updated > 0 ? ` · ${updated} cập nhật` : ''}
                       {skipped > 0 ? ` · ${skipped} trùng lặp` : ''}
+                      {rejected > 0 ? ` · ${rejected} bị từ chối` : ''}
+                      {quarantined > 0 ? ` · ${quarantined} cách ly` : ''}
                       {failed > 0 ? ` · ${failed} lỗi` : ''}
                     </span>
                   </div>

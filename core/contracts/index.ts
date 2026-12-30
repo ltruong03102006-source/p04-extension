@@ -41,6 +41,8 @@ export {
 } from './checkpoint';
 export {
   SOCIAL_RECORD_SCHEMA_VERSION,
+  SOCIAL_INGESTION_VERIFICATION_VERSION,
+  isVerifiedDeliveryRecord,
   authorizedSocialTargetSchema,
   buildSocialStableKey,
   identityConfidenceSchema,

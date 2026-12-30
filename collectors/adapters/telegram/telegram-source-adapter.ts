@@ -228,6 +228,8 @@ export class TelegramSourceAdapter implements SocialApiCollector {
             'telegram',
             'official-api',
             collectedAt,
+            undefined,
+            false,
           )
         : {
             receivedCount: 0,

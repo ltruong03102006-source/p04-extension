@@ -1,7 +1,8 @@
 import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { TelegramBotClient, TelegramSourceAdapter } from '@/collectors/adapters/telegram';
-import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor } from '@/collectors/social';
+import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
 import { isoUtcTimestampSchema } from '@/core/validation';
+import type { CollectionTrigger } from '@/collectors/policies';
 import { TELEGRAM_LAST_SUCCESS_KEY, TelegramRuntime, normalizeTelegramPublicUsername, telegramAuthorizedTargets, verifyTelegramPublicPeer } from './telegram-runtime';
 import {
   createStructuredError,
@@ -10,6 +11,7 @@ import {
 } from '@/core/errors';
 import type {
   FinancialRecordRepository,
+  DexieCollectionRunRepository,
   SettingsRepository,
 } from '@/persistence';
 import type { TelegramSessionTokenStore } from '../auth';
@@ -47,6 +49,8 @@ export interface TelegramHandlerDeps {
   readonly ensureDatabaseReady: () => Promise<void>;
   readonly now?: () => number;
   readonly ingestor?: BoundedSocialEventIngestor;
+  readonly runRecorder?: SocialCollectionRunRecorder;
+  readonly runRepository?: DexieCollectionRunRepository;
   readonly publicFetch?: typeof fetch;
   readonly hasHostPermission?: (origin: string) => Promise<boolean>;
   readonly reconcileSchedule?: () => Promise<unknown>;
@@ -100,6 +104,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
     loadConfig, hasToken: () => deps.tokenStore.hasToken(), client: deps.client, adapter: deps.adapter,
     targetRegistry: deps.targetRegistry, settings: deps.settingsRepository, now,
     ...(deps.ingestor ? { ingestor: deps.ingestor } : {}),
+    ...(deps.runRecorder ? {runRecorder:deps.runRecorder} : {}),
     ...(deps.publicFetch ? { publicFetch: deps.publicFetch } : {}),
     ...(deps.hasHostPermission ? { hasHostPermission: deps.hasHostPermission } : {}),
   });
@@ -112,7 +117,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
   const buildStatus = async (): Promise<TelegramStatusData> => {
     const config = await loadConfig();
     const hasToken = await deps.tokenStore.hasToken();
-    const [allTg, posts, messages] = await Promise.all([
+    const [allTg, posts, messages, verified, verifiedPosts, verifiedMessages, latest] = await Promise.all([
       deps.recordRepository.count('telegram'),
       deps.recordRepository.query({
         sourceId: 'telegram',
@@ -126,7 +131,12 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
         offset: 0,
         limit: 1,
       }),
+      deps.recordRepository.query({sourceId:'telegram',verifiedOnly:true,limit:1}),
+      deps.recordRepository.query({sourceId:'telegram',type:'post',verifiedOnly:true,limit:1}),
+      deps.recordRepository.query({sourceId:'telegram',type:'message',verifiedOnly:true,limit:1}),
+      deps.runRepository?.latestAccepted('telegram'),
     ]);
+    const lastPollSuccess = await deps.settingsRepository.getOrDefault(TELEGRAM_LAST_SUCCESS_KEY, isoUtcTimestampSchema.nullable(), config.lastSuccessfulAt);
 
     const effectiveConnectionState: TelegramApiConnectionState = !hasToken
       ? 'not_configured'
@@ -144,9 +154,12 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       targets: config.targets,
       publicChannelUsernames: config.publicChannelUsernames,
       recordCount: allTg,
+      verifiedRecordCount:verified.total,
+      verifiedPostCount:verifiedPosts.total,
+      verifiedMessageCount:verifiedMessages.total,
       postCount: posts.total,
       messageCount: messages.total,
-      lastSuccessfulAt: await deps.settingsRepository.getOrDefault(TELEGRAM_LAST_SUCCESS_KEY, isoUtcTimestampSchema.nullable(), config.lastSuccessfulAt),
+      lastSuccessfulAt: [lastPollSuccess,latest?.completedAt??null].filter((v):v is string=>v!==null).sort().at(-1)??null,
       lastError,
     };
   };
@@ -363,11 +376,11 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
   return Object.assign(handler, {
     setEnabled,
     nextRunAt: () => runtime.nextRunAt(),
-    runScheduled: async (force = false): Promise<void> => {
+    runScheduled: async (force = false, trigger:CollectionTrigger = 'scheduled_alarm'): Promise<void> => {
       const due = await runtime.nextRunAt();
       if (due === null || (!force && due > now())) return;
       try {
-        const outcome = await runtime.run();
+        const outcome = await runtime.run(trigger);
         lastError = outcome.error;
       } catch (failure) {
         const parsed = structuredErrorSchema.safeParse(failure);

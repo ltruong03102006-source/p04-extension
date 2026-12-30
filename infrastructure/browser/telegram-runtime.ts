@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { TelegramPublicSourceAdapter, type TelegramBotClient, type TelegramSourceAdapter } from '@/collectors/adapters/telegram';
-import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor } from '@/collectors/social';
+import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
 import type { AuthorizedSocialTarget, SocialCollectionMethod, SocialRecord } from '@/core/contracts';
 import { createStructuredError, structuredErrorSchema, type StructuredError } from '@/core/errors';
-import { COLLECTION_DESIRED_STATE_KEY, DEFAULT_COLLECTION_CONFIG, desiredCollectionStateSchema } from '@/collectors/policies';
+import { COLLECTION_DESIRED_STATE_KEY, DEFAULT_COLLECTION_CONFIG, desiredCollectionStateSchema, type CollectionTrigger } from '@/collectors/policies';
 import type { SettingsRepository } from '@/persistence';
 import type { TelegramConfigPersisted, TelegramRunResultData } from '../messaging';
 
@@ -59,6 +59,7 @@ export interface TelegramRuntimeDeps {
   readonly settings: SettingsRepository;
   readonly publicFetch?: typeof fetch;
   readonly now: () => number;
+  readonly runRecorder?: SocialCollectionRunRecorder;
 }
 
 const emptyRun = (): TelegramRunResultData => ({
@@ -106,14 +107,14 @@ export class TelegramRuntime {
     }
   }
 
-  run(): Promise<RunOutcome> {
+  run(trigger:CollectionTrigger = 'manual_run'): Promise<RunOutcome> {
     if (this.inFlight) return this.inFlight;
-    const task = this.execute().finally(() => { this.inFlight = null; });
+    const task = this.execute(trigger).finally(() => { this.inFlight = null; });
     this.inFlight = task;
     return task;
   }
 
-  private async execute(): Promise<RunOutcome> {
+  private async execute(trigger:CollectionTrigger): Promise<RunOutcome> {
     const config = await this.loadEligibleConfig();
     const bots = this.eligible(config,'official-api');
     const previews = this.eligible(config,'public-preview');
@@ -125,6 +126,7 @@ export class TelegramRuntime {
     if (cooldown > started) throw createStructuredError({code:'TELEGRAM_RATE_LIMITED',category:'RATE_LIMITED',message:'Telegram collection is waiting for its retry window.',sourceId:'telegram',retryable:true,context:{retryAfterMs:cooldown-started}});
     await this.deps.settings.set(TELEGRAM_NEXT_POLL_KEY,started + DEFAULT_COLLECTION_CONFIG.defaultPollingIntervalMs);
     let result = emptyRun();
+    let duplicateCount = 0;
     let error: StructuredError | null = null;
     let successful = false;
     const signal = AbortSignal.timeout(DEFAULT_COLLECTION_CONFIG.maxJobDurationMs);
@@ -145,6 +147,7 @@ export class TelegramRuntime {
         if (this.eligible(latest,'official-api').length > 0 && await this.deps.hasToken() && await this.permission('https://api.telegram.org/*')) {
           const poll = await this.deps.adapter.pollUpdates(signal);
           const i = poll.ingestion;
+          duplicateCount += i.duplicateCount;
           result = {receivedCount:poll.fetchedUpdates,acceptedCount:i.acceptedCount,rejectedCount:i.rejectedCount+poll.skippedUpdates,
             quarantinedCount:i.quarantinedCount,fetchedUpdates:poll.fetchedUpdates,skippedUpdates:poll.skippedUpdates,
             insertedCount:i.insertedCount,updatedCount:i.updatedCount,unchangedCount:i.unchangedCount,failedCount:i.failedCount,
@@ -179,7 +182,8 @@ export class TelegramRuntime {
         const beforeCommit = await this.loadEligibleConfig();
         if (beforeCommit.publicChannelUsernames?.[target.containerId] !== username ||
           !this.eligible(beforeCommit,'public-preview').some((item)=>item.containerId===target.containerId)) continue;
-        const i = await this.deps.ingestor.ingest(records,'telegram','public-preview',new Date(this.deps.now()).toISOString(),target.containerId);
+        const i = await this.deps.ingestor.ingest(records,'telegram','public-preview',new Date(this.deps.now()).toISOString(),target.containerId,false);
+        duplicateCount += i.duplicateCount;
         result = {...result,receivedCount:result.receivedCount+page.rawRecords.length,acceptedCount:result.acceptedCount+i.acceptedCount,
           rejectedCount:result.rejectedCount+i.rejectedCount+page.rawRecords.length-records.length,quarantinedCount:result.quarantinedCount+i.quarantinedCount,
           insertedCount:result.insertedCount+i.insertedCount,updatedCount:result.updatedCount+i.updatedCount,unchangedCount:result.unchangedCount+i.unchangedCount,
@@ -190,6 +194,7 @@ export class TelegramRuntime {
     }
     if (cooldown > started) await this.deps.settings.set(TELEGRAM_COOLDOWN_KEY,cooldown);
     if (successful) await this.deps.settings.set(TELEGRAM_LAST_SUCCESS_KEY,new Date(this.deps.now()).toISOString());
+    await this.deps.runRecorder?.record({sourceId:'telegram',scopeId:'telegram-poll',trigger,startedAt:new Date(started).toISOString(),counts:{...result,duplicateCount},error});
     return {result,error};
   }
 }

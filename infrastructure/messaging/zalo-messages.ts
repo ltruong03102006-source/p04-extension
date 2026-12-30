@@ -10,6 +10,7 @@ export const zaloStatusDataSchema = z
     domParserStatus: z.literal('unverified'),
     targets: z.array(authorizedSocialTargetSchema),
     recordCount: z.number().int().nonnegative(),
+    verifiedRecordCount: z.number().int().nonnegative().default(0),
     lastSuccessfulAt: isoUtcTimestampSchema.nullable(),
     lastError: structuredErrorSchema.nullable(),
   })

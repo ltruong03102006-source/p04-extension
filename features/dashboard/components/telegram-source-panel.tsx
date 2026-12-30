@@ -202,7 +202,7 @@ export const TelegramSourcePanel = () => {
             <span className="row-title">Telegram</span>
             <span className="row-sub">
               {status
-                ? `${status.recordCount} bản ghi · ${status.targets.length} target`
+                ? `${status.verifiedRecordCount} bản ghi đã xác minh · ${status.targets.length} target`
                 : 'Bấm Làm mới để tải trạng thái thực tế'}
             </span>
           </div>
@@ -256,7 +256,7 @@ export const TelegramSourcePanel = () => {
             <div className="kv-item">
               <dt>Bài đăng / Tin nhắn</dt>
               <dd>
-                {status ? `${status.postCount} / ${status.messageCount}` : '0 / 0'}
+                {status ? `${status.verifiedPostCount} / ${status.verifiedMessageCount}` : '0 / 0'}
               </dd>
             </div>
             <div className="kv-item">

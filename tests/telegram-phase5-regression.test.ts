@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TelegramBotClient, TelegramSourceAdapter, normalizeTelegramWebItem } from '@/collectors/adapters/telegram';
-import { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor } from '@/collectors/social';
+import { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
 import { CollectionScheduler } from '@/collectors/scheduler';
 import { COLLECTION_DESIRED_STATE_KEY } from '@/collectors/policies';
 import { TelegramSessionTokenStore } from '@/infrastructure/auth';
@@ -10,7 +10,7 @@ import { telegramRecordAllowed } from '@/infrastructure/browser/telegram-runtime
 import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
 import { telegramConfigPersistedSchema } from '@/infrastructure/messaging';
 import { WebCryptoHashService } from '@/infrastructure/crypto';
-import { DexieCheckpointRepository, DexieFinancialRecordRepository, DexieSettingsRepository, FinancialCollectorDatabase, RecordPersistenceService, initializeDatabase, closeDatabase } from '@/persistence';
+import { DexieCheckpointRepository, DexieCollectionRunRepository, DexieFinancialRecordRepository, DexieSettingsRepository, FinancialCollectorDatabase, RecordPersistenceService, initializeDatabase, closeDatabase } from '@/persistence';
 
 const PEER = '-100123456';
 const USERNAME = 'fixturechannel';
@@ -35,7 +35,9 @@ const setup = async () => {
   const registry = new AuthorizedSocialTargetRegistry();
   const persistence = new RecordPersistenceService({db,hashService:new WebCryptoHashService(),now:()=>STAMP});
   const config = () => settings.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY,telegramConfigPersistedSchema,DEFAULT_TELEGRAM_CONFIG);
-  const ingestor = new BoundedSocialEventIngestor({targetRegistry:registry,persistence,
+  const runRepository=new DexieCollectionRunRepository(db);
+  const runRecorder=new SocialCollectionRunRecorder(runRepository,()=>Date.parse(STAMP));
+  const ingestor = new BoundedSocialEventIngestor({targetRegistry:registry,persistence,runRecorder,
     authorizeAtCommit:async(record)=>telegramRecordAllowed(await config(),record),
     transactionalAuthorizationCheck:(record)=>async()=>telegramRecordAllowed(await config(),record)
   });
@@ -52,7 +54,7 @@ const setup = async () => {
   const publicFetch = vi.fn<typeof fetch>(async()=>new Response(HTML));
   const client = new TelegramBotClient({tokenProvider:tokenStore,fetchImpl:botFetch});
   const adapter = new TelegramSourceAdapter({client,targetRegistry:registry,ingestor,checkpointRepository:new DexieCheckpointRepository(db),now:()=>now});
-  const handler = createTelegramMessageHandler({extensionId:EXT,tokenStore,client,adapter,targetRegistry:registry,settingsRepository:settings,recordRepository:new DexieFinancialRecordRepository(db),ensureDatabaseReady:()=>initializeDatabase(db),ingestor,publicFetch,hasHostPermission:async()=>canFetch,now:()=>now});
+  const handler = createTelegramMessageHandler({extensionId:EXT,tokenStore,client,adapter,targetRegistry:registry,settingsRepository:settings,recordRepository:new DexieFinancialRecordRepository(db),ensureDatabaseReady:()=>initializeDatabase(db),ingestor,runRecorder,runRepository,publicFetch,hasHostPermission:async()=>canFetch,now:()=>now});
   const add = (method:'official-api'|'dom'|'public-preview', id=method==='public-preview'?'@'+USERNAME:PEER) => handler({type:'telegram.upsert_target',payload:{containerId:id,containerType:'channel',displayName:'Fixture',enabled:true,preferredMethod:method}},SENDER);
   const run = () => handler({type:'telegram.run_now'},SENDER);
   return {db,handler,settings,registry,persistence,ingestor,botFetch,publicFetch,add,run,config,setPeer:(id:number)=>{peerId=id;},advance:()=>{now+=60_001;},denyHost:()=>{canFetch=false;}};
@@ -69,6 +71,10 @@ describe('Phase 5 runtime integration',()=>{
     expect(await s.add('public-preview')).toMatchObject({ok:true,data:{targets:[{containerId:PEER,preferredMethod:'public-preview'}]}});
     expect(await s.run()).toMatchObject({ok:true,data:{receivedCount:1,acceptedCount:1,insertedCount:0,failedCount:0}});
     expect(await s.db.records.count()).toBe(1);
+    const runs=await s.db.collectionRuns.toArray();
+    expect(runs).toHaveLength(3);
+    expect(runs.reduce((sum,run)=>sum+run.metrics.insertedCount,0)).toBe(1);
+    expect(runs.filter((run)=>run.scopeId==='telegram-poll')).toHaveLength(2);
     const rows=await s.db.records.toArray();
     expect(rows[0]?.externalId).toBe('42');
     expect(s.publicFetch).toHaveBeenCalledWith('https://t.me/s/'+USERNAME,expect.objectContaining({redirect:'error'}));

@@ -1,3 +1,4 @@
+export { SocialCollectionRunRecorder, type SocialRunMetricsInput } from './social-run-recorder';
 export {
   AuthorizedSocialTargetRegistry,
   BoundedSocialEventIngestor,

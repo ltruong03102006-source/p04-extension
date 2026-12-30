@@ -36,6 +36,8 @@ export interface PaginatedResult<T> {
 export interface RecordQueryOptions extends PaginationOptions {
   readonly sourceId?: string;
   readonly type?: ContentType;
+  readonly verifiedOnly?: boolean;
+  readonly excludeMock?: boolean;
 }
 
 export interface FinancialRecordRepository {
@@ -173,6 +175,9 @@ export const storageStatisticsSchema = z
     totalVersions: z.number().int().nonnegative(),
     totalCheckpoints: z.number().int().nonnegative(),
     recordsBySource: z.record(z.string(), z.number().int().nonnegative()),
+    verifiedRecordsBySource: z.record(z.string(), z.number().int().nonnegative()).default({}),
+    heldSocialCount: z.number().int().nonnegative().default(0),
+    quarantineCount: z.number().int().nonnegative().default(0),
     estimate: storageEstimateSchema,
     checkedAt: isoUtcTimestampSchema,
   })

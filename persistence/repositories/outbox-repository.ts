@@ -41,6 +41,7 @@ export class DexieOutboxRepository {
 
   async list(
     filter: OutboxQueryFilter = {},
+    eligible: (event: OutboxEventEntity) => boolean = () => true,
   ): Promise<readonly OutboxEventEntity[]> {
     const offset = Math.max(0, filter.offset ?? 0);
     const limit = Math.min(1000, Math.max(1, filter.limit ?? 100));
@@ -72,7 +73,7 @@ export class DexieOutboxRepository {
       ) {
         return false;
       }
-      return true;
+      return eligible(row);
     });
 
     rows.sort((left, right) => {
@@ -88,6 +89,10 @@ export class DexieOutboxRepository {
     });
 
     return rows.slice(offset, offset + limit);
+  }
+
+  async eligibleEventIds(eligible: (event: OutboxEventEntity) => boolean): Promise<readonly string[]> {
+    return this.db.outbox.filter(eligible).primaryKeys();
   }
 
   async backfillFromVersions(batchSize = 100): Promise<{

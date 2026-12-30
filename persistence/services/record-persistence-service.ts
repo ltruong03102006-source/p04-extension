@@ -712,6 +712,8 @@ export class RecordPersistenceService implements RecordPersistencePort {
       totalVersions,
       totalCheckpoints,
       recordsBySource,
+      verifiedRecordsBySource,
+      quarantineCount,
       estimate,
     ] = await Promise.all([
       this.recordRepo.count(),
@@ -719,6 +721,8 @@ export class RecordPersistenceService implements RecordPersistencePort {
       this.versionRepo.count(),
       this.checkpointRepo.count(),
       this.recordRepo.countBySource(),
+      this.recordRepo.countBySource(true),
+      this.db.socialQuarantine.count(),
       this.estimateStorage(),
     ]);
 
@@ -728,6 +732,9 @@ export class RecordPersistenceService implements RecordPersistencePort {
       totalVersions,
       totalCheckpoints,
       recordsBySource,
+      verifiedRecordsBySource,
+      heldSocialCount: Math.max(0, totalRecords - Object.values(verifiedRecordsBySource).reduce((sum, count) => sum + count, 0)),
+      quarantineCount,
       estimate,
       checkedAt: this.now(),
     };

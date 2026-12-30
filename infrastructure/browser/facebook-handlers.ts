@@ -7,6 +7,7 @@ import {
 } from '@/core/errors';
 import type {
   FinancialRecordRepository,
+  DexieCollectionRunRepository,
   SettingsRepository,
 } from '@/persistence';
 import {
@@ -33,6 +34,7 @@ export interface FacebookHandlerDeps {
   readonly targetRegistry: AuthorizedSocialTargetRegistry;
   readonly settingsRepository: SettingsRepository;
   readonly recordRepository: FinancialRecordRepository;
+  readonly runRepository?: DexieCollectionRunRepository;
   readonly ensureDatabaseReady: () => Promise<void>;
 }
 
@@ -59,13 +61,14 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
 
   const buildStatus = async (): Promise<FacebookStatusData> => {
     const config = await loadConfig();
-    const recordCount = await deps.recordRepository.count('facebook');
+    const [recordCount,verified,latest] = await Promise.all([deps.recordRepository.count('facebook'),deps.recordRepository.query({sourceId:'facebook',verifiedOnly:true,limit:1}),deps.runRepository?.latestAccepted('facebook')]);
     return {
       enabled: config.enabled,
       officialApiStatus: 'unavailable',
       targets: config.targets,
       recordCount,
-      lastSuccessfulAt: config.lastSuccessfulAt,
+      verifiedRecordCount:verified.total,
+      lastSuccessfulAt: latest?.completedAt ?? config.lastSuccessfulAt,
       lastError,
     };
   };

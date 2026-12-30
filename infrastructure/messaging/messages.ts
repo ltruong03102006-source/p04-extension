@@ -328,6 +328,9 @@ export const storageStatisticsDataSchema = z
     totalVersions: z.number().int().nonnegative(),
     totalCheckpoints: z.number().int().nonnegative(),
     recordsBySource: z.record(z.string(), z.number().int().nonnegative()),
+    verifiedRecordsBySource: z.record(z.string(), z.number().int().nonnegative()).default({}),
+    heldSocialCount: z.number().int().nonnegative().default(0),
+    quarantineCount: z.number().int().nonnegative().default(0),
     estimate: z
       .object({
         usageBytes: z.number().nonnegative().nullable(),
@@ -428,6 +431,7 @@ export const collectionRunItemSchema = z
       'scheduled_alarm',
       'browser_startup',
       'recovery',
+      'social_event',
     ]),
     status: z.enum([
       'pending',
@@ -448,6 +452,7 @@ export const collectionRunItemSchema = z
         acceptedCount: z.number().int().nonnegative().default(0),
         rejectedCount: z.number().int().nonnegative().default(0),
         quarantinedCount: z.number().int().nonnegative().default(0),
+        duplicateCount: z.number().int().nonnegative().default(0),
         insertedCount: z.number().int().nonnegative(),
         updatedCount: z.number().int().nonnegative(),
         unchangedCount: z.number().int().nonnegative(),

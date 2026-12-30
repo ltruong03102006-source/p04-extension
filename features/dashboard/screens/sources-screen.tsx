@@ -96,24 +96,16 @@ export const SourcesScreen = ({
     await refreshExtensionState();
   };
 
-  if (realSources.length === 0) {
-    return (
-      <EmptyState
-        title="Chưa có nguồn dữ liệu"
-        description="Danh sách nguồn sẽ hiển thị sau khi background worker sẵn sàng."
-      />
-    );
-  }
-
   return (
     <>
       {error && <ErrorBanner code={error.code} message={error.message} />}
+      {realSources.length === 0 && <EmptyState title="Chưa có nguồn tin tức" description="Danh sách nguồn sẽ hiển thị sau khi background worker sẵn sàng." />}
 
       {realSources.map((src) => {
         const meta = getSourcePresentation(src.sourceId);
         const descriptor = descriptorsById.get(src.sourceId);
         const recordCount =
-          snapshot.storageStats?.recordsBySource[src.sourceId] ?? 0;
+          snapshot.storageStats?.verifiedRecordsBySource[src.sourceId] ?? 0;
         const recentNew = snapshot.recentRuns
           .filter((r) => r.sourceId === src.sourceId)
           .slice(0, 1)
@@ -138,7 +130,7 @@ export const SourcesScreen = ({
                 <div className="row-text">
                   <span className="row-title">{meta.label}</span>
                   <span className="row-sub">
-                    {recordCount} bản ghi &middot; +{recentNew} gần nhất
+                    {recordCount} bản ghi &middot; +{recentNew} ở lượt gần nhất
                   </span>
                 </div>
               </div>
@@ -299,7 +291,7 @@ export const SourcesScreen = ({
       })}
 
       <SocialDashboardSection
-        recordsBySource={snapshot.storageStats?.recordsBySource ?? {}}
+        recordsBySource={snapshot.storageStats?.verifiedRecordsBySource ?? {}}
       />
     </>
   );

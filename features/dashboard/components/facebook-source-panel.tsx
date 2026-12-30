@@ -83,7 +83,7 @@ export const FacebookSourcePanel = () => {
             <span className="row-title">Facebook</span>
             <span className="row-sub">
               {status
-                ? `${status.recordCount} bài viết · ${status.targets.length} target`
+                ? `${status.verifiedRecordCount} bản ghi đã xác minh · ${status.targets.length} target`
                 : 'Bấm Làm mới để tải trạng thái thực tế'}
             </span>
           </div>

@@ -1,3 +1,4 @@
+import { isVerifiedDeliveryRecord } from '@/core/contracts';
 import type {
   FinancialRecordRepository,
   PaginatedResult,
@@ -53,6 +54,9 @@ export class DexieFinancialRecordRepository
       collection = this.db.records.where('type').equals(options.type);
     }
 
+    if (options.verifiedOnly || options.excludeMock) {
+      collection = collection.filter((record) => (!options.verifiedOnly || isVerifiedDeliveryRecord(record)) && (!options.excludeMock || record.sourceId !== 'mock'));
+    }
     const total = await collection.count();
     const items = await collection
       .offset(offset)
@@ -75,15 +79,13 @@ export class DexieFinancialRecordRepository
     return this.db.records.count();
   }
 
-  async countBySource(): Promise<Record<string, number>> {
+  async countBySource(verifiedOnly = false): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     const keys = await this.db.records.orderBy('sourceId').uniqueKeys();
     for (const key of keys) {
       if (typeof key === 'string') {
-        counts[key] = await this.db.records
-          .where('sourceId')
-          .equals(key)
-          .count();
+        const collection = this.db.records.where('sourceId').equals(key);
+        counts[key] = await (verifiedOnly ? collection.filter(isVerifiedDeliveryRecord) : collection).count();
       }
     }
     return counts;

@@ -14,6 +14,7 @@ export const collectionTriggerSchema = z.enum([
   'scheduled_alarm',
   'browser_startup',
   'recovery',
+  'social_event',
 ]);
 
 export type CollectionTrigger = z.infer<typeof collectionTriggerSchema>;
@@ -91,6 +92,7 @@ export const collectionRunMetricsSchema = z
     acceptedCount: z.number().int().nonnegative().default(0),
     rejectedCount: z.number().int().nonnegative().default(0),
     quarantinedCount: z.number().int().nonnegative().default(0),
+    duplicateCount: z.number().int().nonnegative().default(0),
     insertedCount: z.number().int().nonnegative(),
     updatedCount: z.number().int().nonnegative(),
     unchangedCount: z.number().int().nonnegative(),
@@ -114,6 +116,7 @@ export const createEmptyRunMetrics = (): CollectionRunMetrics => ({
   acceptedCount: 0,
   rejectedCount: 0,
   quarantinedCount: 0,
+  duplicateCount: 0,
   insertedCount: 0,
   updatedCount: 0,
   unchangedCount: 0,

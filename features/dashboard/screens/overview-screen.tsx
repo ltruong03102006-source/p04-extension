@@ -41,6 +41,22 @@ export const OverviewScreen = ({
   const realSources = (snapshot.engineStatus?.sources ?? []).filter((s) =>
     isRealSource(s.sourceId),
   );
+  const engineSourceIds = new Set(realSources.map((s) => s.sourceId));
+  const extraStorageSourceIds = Object.keys(
+    snapshot.storageStats?.recordsBySource ?? {},
+  ).filter((id) => isRealSource(id) && !engineSourceIds.has(id));
+  const allDisplaySources = [
+    ...realSources.map((src) => ({
+      sourceId: src.sourceId,
+      status: src.enabled ? src.status : 'disabled',
+      count: snapshot.storageStats?.recordsBySource[src.sourceId] ?? 0,
+    })),
+    ...extraStorageSourceIds.map((sourceId) => ({
+      sourceId,
+      status: 'idle',
+      count: snapshot.storageStats?.recordsBySource[sourceId] ?? 0,
+    })),
+  ];
   const activeSourceCount = realSources.filter((s) => s.enabled).length;
   const totalRealRecords = computeRealRecordCount(
     snapshot.storageStats?.recordsBySource,
@@ -48,6 +64,13 @@ export const OverviewScreen = ({
   const realRuns = snapshot.recentRuns.filter((run) =>
     isRealSource(run.sourceId),
   );
+  const latestRunsBySource = new Map<string, (typeof realRuns)[number]>();
+  for (const run of realRuns) {
+    if (!latestRunsBySource.has(run.sourceId)) {
+      latestRunsBySource.set(run.sourceId, run);
+    }
+  }
+  const latestRealRuns = Array.from(latestRunsBySource.values());
   const newTodayCount = realRuns
     .filter((run) => isTodayIso(run.startedAt))
     .reduce((sum, run) => sum + run.metrics.insertedCount, 0);
@@ -183,17 +206,15 @@ export const OverviewScreen = ({
             Xem tất cả
           </button>
         </div>
-        {realSources.length === 0 ? (
+        {allDisplaySources.length === 0 ? (
           <EmptyState
             title="Chưa có nguồn thực"
             description="Kiểm tra kết nối với background worker."
           />
         ) : (
           <div className="row-list">
-            {realSources.map((src) => {
+            {allDisplaySources.map((src) => {
               const meta = getSourcePresentation(src.sourceId);
-              const count =
-                snapshot.storageStats?.recordsBySource[src.sourceId] ?? 0;
               return (
                 <div key={src.sourceId} className="list-row">
                   <div className="row-main">
@@ -205,10 +226,10 @@ export const OverviewScreen = ({
                     </span>
                     <div className="row-text">
                       <span className="row-title">{meta.label}</span>
-                      <span className="row-sub">{count} bản ghi</span>
+                      <span className="row-sub">{src.count} bản ghi</span>
                     </div>
                   </div>
-                  <StatusPill status={src.enabled ? src.status : 'disabled'} />
+                  <StatusPill status={src.status} />
                 </div>
               );
             })}
@@ -227,19 +248,30 @@ export const OverviewScreen = ({
           />
         ) : (
           <div className="row-list">
-            {realRuns.slice(0, 5).map((run) => {
+            {latestRealRuns.map((run) => {
               const meta = getSourcePresentation(run.sourceId);
+              const inserted = run.metrics.insertedCount;
+              const updated = run.metrics.updatedCount;
+              const skipped = run.metrics.unchangedCount;
+              const failed = run.metrics.failedCount;
               return (
                 <div key={run.runId} className="list-row">
                   <div className="row-text">
                     <span className="row-title">
-                      {meta.label} &middot; +{run.metrics.insertedCount} mới
+                      {meta.label} &middot;{' '}
+                      <span
+                        style={{
+                          color: inserted > 0 ? '#16a34a' : undefined,
+                        }}
+                      >
+                        +{inserted} mới
+                      </span>
                     </span>
                     <span className="row-sub">
                       {formatDateTime(run.startedAt)}
-                      {run.metrics.updatedCount > 0
-                        ? ` · ${run.metrics.updatedCount} cập nhật`
-                        : ''}
+                      {updated > 0 ? ` · ${updated} cập nhật` : ''}
+                      {skipped > 0 ? ` · ${skipped} trùng lặp` : ''}
+                      {failed > 0 ? ` · ${failed} lỗi` : ''}
                     </span>
                   </div>
                   <StatusPill status={run.status} />

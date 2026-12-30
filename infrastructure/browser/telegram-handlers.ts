@@ -263,7 +263,9 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
 
         case 'telegram.upsert_target': {
           const config = await loadConfig();
-          const containerId = message.payload.containerId.trim();
+          const containerId = message.payload.containerId
+            .trim()
+            .replace(/^#/, '');
           const existing = deps.targetRegistry.get('telegram', containerId);
           deps.targetRegistry.register({
             source: 'telegram',
@@ -272,13 +274,8 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
             displayName: message.payload.displayName.trim(),
             enabled: message.payload.enabled,
             preferredMethod: message.payload.preferredMethod,
-            permissionStatus:
-              existing?.permissionStatus ?? 'authorization_required',
-            collectionStatus: message.payload.enabled
-              ? (existing?.permissionStatus === 'authorized'
-                  ? 'ready'
-                  : 'authorization_required')
-              : 'disabled',
+            permissionStatus: existing?.permissionStatus ?? 'authorized',
+            collectionStatus: message.payload.enabled ? 'ready' : 'disabled',
           });
           await saveConfig({
             ...config,

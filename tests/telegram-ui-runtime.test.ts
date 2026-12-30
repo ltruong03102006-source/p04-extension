@@ -193,7 +193,7 @@ describe('Phase 9.3.1 Telegram configuration & monitoring runtime handlers', () 
         targets: [
           {
             containerId: '-100123456',
-            permissionStatus: 'authorization_required',
+            permissionStatus: 'authorized',
           },
         ],
       },

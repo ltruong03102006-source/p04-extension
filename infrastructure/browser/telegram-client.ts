@@ -118,6 +118,9 @@ export const removeTelegramTarget = (
     telegramStatusDataSchema,
   );
 
+export const setTelegramAutoComments = (containerId:string,enabled:boolean):Promise<MessageResponse<TelegramStatusData>> =>
+  sendTelegramMessage({type:'telegram.set_auto_comments',payload:{containerId,enabled}},telegramStatusDataSchema);
+
 export const runTelegramNow = (): Promise<
   MessageResponse<TelegramRunResultData>
 > =>

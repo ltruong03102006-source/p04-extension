@@ -41,6 +41,7 @@ export const telegramStatusDataSchema = z
     botUsername: z.string().nullable(),
     targets: z.array(authorizedSocialTargetSchema),
     publicChannelUsernames: z.record(z.string(), z.string()).default({}),
+    autoCommentChannels: z.array(z.string().regex(/^-[1-9]\d*$/)).default([]),
     recordCount: z.number().int().nonnegative(),
     verifiedRecordCount: z.number().int().nonnegative().default(0),
     verifiedPostCount: z.number().int().nonnegative().default(0),
@@ -133,6 +134,7 @@ export const telegramRuntimeMessageSchema = z.discriminatedUnion('type', [
       payload: z.object({ containerId: z.string().min(1) }).strict(),
     })
     .strict(),
+  z.object({ type: z.literal('telegram.set_auto_comments'), payload: z.object({ containerId: z.string().regex(/^-[1-9]\d*$/), enabled: z.boolean() }).strict() }).strict(),
   z.object({ type: z.literal('telegram.run_now') }).strict(),
 ]);
 
@@ -146,6 +148,7 @@ export const telegramConfigPersistedSchema = z
     methodPreference: telegramMethodPreferenceSchema,
     targets: z.array(authorizedSocialTargetSchema),
     publicChannelUsernames: z.record(z.string(), z.string()).default({}),
+    autoCommentChannels: z.array(z.string().regex(/^-[1-9]\d*$/)).default([]),
     lastSuccessfulAt: isoUtcTimestampSchema.nullable(),
   })
   .strict();

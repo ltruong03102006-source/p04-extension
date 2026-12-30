@@ -1,6 +1,8 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { browser } from 'wxt/browser';
-import { socialScanRequestedMessageSchema, telegramScopeResponseSchema, type TelegramDomScope } from '@/infrastructure/messaging/social-events';
+import { z } from 'zod';
+import { TelegramAutoCommentWalker } from '@/infrastructure/browser/telegram-auto-comment-walker';
+import { socialDomEventAckSchema, socialScanRequestedMessageSchema, telegramScopeResponseSchema, type TelegramDomScope } from '@/infrastructure/messaging/social-events';
 import {
   TELEGRAM_WEB_A_VERIFIED_SELECTORS,
   selectTelegramWebConversationItems,
@@ -197,7 +199,7 @@ export default defineContentScript({
   main() {
     const buffer = new TelegramWebBatchBuffer();
     const sentKeys = new Map<string,string>();
-    const fingerprint=(record:SocialRecord)=>JSON.stringify([record.containerName,record.content,record.sourceUrl,record.publishedAt,record.updatedAt,record.metadata['hasMedia']]);
+    const fingerprint=(record:SocialRecord)=>JSON.stringify([record.containerName,record.content,record.sourceUrl,record.publishedAt,record.updatedAt,record.metadata['hasMedia'],record.metadata['commentCount'],record.metadata['reactions'],record.metadata['viewCount'],record.metadata['shareCount']]);
     let scanInFlight=false;
     let pendingScan=false;
     let activeConversationKey: string | null = null;
@@ -217,13 +219,8 @@ export default defineContentScript({
         return false;
       }
       try {
-        const ack: unknown = await browser.runtime.sendMessage(payload);
-        if (
-          ack !== null &&
-          typeof ack === 'object' &&
-          'ok' in ack &&
-          (ack as { readonly ok?: unknown }).ok === true
-        ) {
+        const ack=z.object({ok:z.literal(true),data:socialDomEventAckSchema}).strict().safeParse(await browser.runtime.sendMessage(payload));
+        if (ack.success&&ack.data.data.receivedCount===pendingRecords.length&&ack.data.data.failedCount===0&&ack.data.data.rejectedCount===0&&ack.data.data.quarantinedCount===0) {
           if(activeConversationKey===conversationKey){
             for (const record of pendingRecords) sentKeys.set(record.id,fingerprint(record));
             while(sentKeys.size>1000){const first=sentKeys.keys().next().value;if(first===undefined)break;sentKeys.delete(first);}
@@ -236,24 +233,24 @@ export default defineContentScript({
       return false;
     };
 
-    const scanVisibleMessages = async (allowedContainerIds?: ReadonlySet<string>): Promise<void> => {
-      if(scanInFlight){pendingScan=true;return;}
+    const scanVisibleMessages = async (allowedContainerIds?: ReadonlySet<string>, allowAuto=true): Promise<boolean> => {
+      if(scanInFlight){pendingScan=true;return false;}
       scanInFlight=true;
       try{
       const conversation = parseConversationFromHash(window.location.hash);
       if (!conversation) {
         buffer.setActiveContainer(null);
         activeConversationKey = null;
-        return;
+        return false;
       }
       const { peerId, threadId } = conversation;
 
       const pageUrl=window.location.href;
       const scope=telegramScopeResponseSchema.safeParse(await browser.runtime.sendMessage({type:'social.telegram_scope',pageUrl}));
-      if(!scope.success||window.location.href!==pageUrl)return;
+      if(!scope.success||window.location.href!==pageUrl)return false;
       const verifiedScope = scope.data.scope;
       const expectedScope = verifiedScope.containerType==='thread' ? peerId + '_' + threadId : peerId;
-      if (verifiedScope.containerId!==expectedScope || (allowedContainerIds && !allowedContainerIds.has(expectedScope))) return;
+      if (verifiedScope.containerId!==expectedScope || (allowedContainerIds && !allowedContainerIds.has(expectedScope))) return false;
       const conversationKey = threadId ? `${peerId}#${threadId}` : peerId;
       if (activeConversationKey !== conversationKey) {
         activeConversationKey = conversationKey;
@@ -292,11 +289,17 @@ export default defineContentScript({
 
       if (pendingRecords.length > 0) {
         const acknowledged = await flushAndSend(pendingRecords,conversationKey);
-        if (acknowledged && hasUnsentItems && sentKeys.size < 1000 && window.location.href === pageUrl) {
+        if (!acknowledged)return false;
+        if (hasUnsentItems && sentKeys.size < 1000 && window.location.href === pageUrl) {
           pendingScan = true;
+          return false;
         }
       }
-      }catch{return;}finally{scanInFlight=false;if(pendingScan){pendingScan=false;scheduleScan();}}
+      if(allowAuto&&verifiedScope.containerType==='channel'&&verifiedScope.autoComments&&nodes.length>0&&window.location.href===pageUrl){
+        void autoWalker.run(peerId);
+      }
+      return nodes.length>0;
+      }catch{return false;}finally{scanInFlight=false;if(pendingScan){pendingScan=false;scheduleScan();}}
     };
 
     const scheduleScan = (): void => {
@@ -306,6 +309,11 @@ export default defineContentScript({
         void scanVisibleMessages();
       }, DEBOUNCE_MS);
     };
+
+    const autoWalker=new TelegramAutoCommentWalker({request:message=>browser.runtime.sendMessage(message),collect:()=>scanVisibleMessages(undefined,false),schedule:scheduleScan,isPersisted:(scopeId,id)=>sentKeys.has('telegram:comment:'+scopeId+':'+id),canStart:()=>document.readyState!=='loading'});
+    const onUserInput=(event:Event):void=>autoWalker.noteUserInput(event);
+    const inputEvents=['pointerdown','keydown','wheel','touchstart'] as const;
+    for(const event of inputEvents)document.addEventListener(event,onUserInput,true);
 
     browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const parsed = socialScanRequestedMessageSchema.safeParse(message);
@@ -353,6 +361,7 @@ export default defineContentScript({
       observer?.disconnect();
       observer = null;
       buffer.teardown();
+      for(const event of inputEvents)document.removeEventListener(event,onUserInput,true);
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('scroll', scheduleScan, true);
       window.removeEventListener('focus',scheduleScan);

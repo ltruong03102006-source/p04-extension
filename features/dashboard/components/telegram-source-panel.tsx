@@ -9,6 +9,7 @@ import {
   saveTelegramToken,
   setTelegramEnabled,
   setTelegramMethod,
+  setTelegramAutoComments,
   testTelegramConnection,
   upsertTelegramTarget,
 } from '@/infrastructure/browser/telegram-client';
@@ -203,6 +204,15 @@ export const TelegramSourcePanel = ({
     setInfoText(
       'Đã thêm target. Web DOM cần mở đúng nhóm; Bot API và Public Preview chạy theo lịch hoặc thu thập ngay.',
     );
+  };
+
+  const handleAutoComments = async (containerId:string, enabled:boolean):Promise<void> => {
+    setBusy(true);
+    setError(null);
+    const res=await setTelegramAutoComments(containerId,enabled);
+    setBusy(false);
+    if(!res.ok){setError(res.error);return;}
+    setStatus(res.data);requestDashboardRefresh();
   };
 
   const handleRemoveTarget = async (containerId: string): Promise<void> => {
@@ -484,6 +494,7 @@ export const TelegramSourcePanel = ({
             </button>
           </div>
 
+          <p className="row-sub">Bật tự động bình luận riêng cho từng kênh Web DOM. Chỉ thu luồng thuộc bài đăng của kênh, không thu toàn bộ nhóm Discussion. Tab Telegram có thể tự chuyển vào luồng rồi trở về kênh; thao tác thủ công sẽ dừng lượt quét.</p>
           {(status?.targets ?? []).length > 0 && (
             <div className="row-list">
               {(status?.targets ?? []).map((target) => (
@@ -497,6 +508,11 @@ export const TelegramSourcePanel = ({
                       {target.permissionStatus}
                     </span>
                   </div>
+                  {target.containerType==='channel' && target.preferredMethod==='dom' && target.enabled && target.scopeVerified && target.permissionStatus==='authorized' && (
+                    <button type="button" className="btn btn-secondary" disabled={busy} aria-pressed={status?.autoCommentChannels?.includes(target.containerId)??false} onClick={()=>{void handleAutoComments(target.containerId,!status?.autoCommentChannels?.includes(target.containerId));}}>
+                      {status?.autoCommentChannels?.includes(target.containerId)?'Tắt tự động bình luận':'Bật tự động bình luận'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary"

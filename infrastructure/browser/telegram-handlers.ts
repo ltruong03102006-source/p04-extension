@@ -1,3 +1,4 @@
+import { withAutoDiscussionTargets } from './telegram-auto-discussion';
 import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { TelegramBotClient, TelegramSourceAdapter } from '@/collectors/adapters/telegram';
 import type { AuthorizedSocialTargetRegistry, BoundedSocialEventIngestor, SocialCollectionRunRecorder } from '@/collectors/social';
@@ -35,6 +36,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramConfigPersisted = {
   methodPreference: 'hybrid',
   targets: [],
   publicChannelUsernames: {},
+  autoCommentChannels: [],
   lastSuccessfulAt: null,
 };
 
@@ -90,7 +92,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       DEFAULT_TELEGRAM_CONFIG,
     );
     const targets = config.targets.filter((target) => target.source === 'telegram');
-    deps.targetRegistry.replaceSource('telegram', telegramAuthorizedTargets({ ...config, targets }), config.enabled);
+    deps.targetRegistry.replaceSource('telegram', telegramAuthorizedTargets(await withAutoDiscussionTargets({ ...config, targets },deps.settingsRepository)), config.enabled);
     return { ...config, targets };
   };
 
@@ -164,6 +166,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
       botUsername: hasToken ? botUsername : null,
       targets: config.targets,
       publicChannelUsernames: config.publicChannelUsernames,
+      autoCommentChannels: config.autoCommentChannels ?? [],
       recordCount: allTg,
       verifiedRecordCount:verified.total,
       verifiedPostCount:verifiedPosts.total,
@@ -213,6 +216,17 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
             ...config,
             methodPreference: message.payload.methodPreference,
           });
+          return createSuccessResponse(await buildStatus());
+        }
+
+        case 'telegram.set_auto_comments': {
+          const config = await loadConfig();
+          const { containerId, enabled } = message.payload;
+          const target = config.targets.find(t=>t.containerId===containerId && t.containerType==='channel' && t.preferredMethod==='dom' && t.enabled && t.scopeVerified && t.permissionStatus==='authorized');
+          if (enabled && !target) throw createStructuredError({code:'TELEGRAM_COMMENT_CHANNEL_NOT_AUTHORIZED',category:'PERMISSION_DENIED',message:'Enable a verified Web DOM channel before automatic comments.',sourceId:'telegram',retryable:false});
+          const autoCommentChannels = [...new Set((config.autoCommentChannels ?? []).filter(id=>id!==containerId).concat(enabled?[containerId]:[]))];
+          await saveConfig({...config,autoCommentChannels});
+          if(enabled && config.enabled) await deps.requestImmediateDomCollection?.([containerId]);
           return createSuccessResponse(await buildStatus());
         }
 
@@ -352,6 +366,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
           else delete publicChannelUsernames[containerId];
           await saveConfig({
             ...config, publicChannelUsernames,
+            autoCommentChannels: (config.autoCommentChannels ?? []).filter(id=>id!==containerId || (target.containerType==='channel' && target.preferredMethod==='dom' && target.enabled && target.permissionStatus==='authorized')),
             targets: [
               ...config.targets.filter((item) => item.containerId !== containerId),
               target,
@@ -371,7 +386,7 @@ export const createTelegramMessageHandler = (deps: TelegramHandlerDeps) => {
           );
           const publicChannelUsernames = { ...config.publicChannelUsernames };
           delete publicChannelUsernames[targetId];
-          await saveConfig({ ...config, targets, publicChannelUsernames });
+          await saveConfig({ ...config, targets, publicChannelUsernames, autoCommentChannels:(config.autoCommentChannels ?? []).filter(id=>id!==targetId) });
           return createSuccessResponse(await buildStatus());
         }
 

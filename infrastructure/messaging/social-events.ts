@@ -30,10 +30,15 @@ export type SocialDomEventMessage = z.infer<typeof socialDomEventMessageSchema>;
 export const telegramScopeRequestSchema=z.object({type:z.literal('social.telegram_scope'),pageUrl:safeHttpUrlSchema}).strict();
 export const telegramScopeResponseSchema=z.object({ok:z.literal(true),scope:z.discriminatedUnion('containerType',[
   z.object({containerId:z.string().min(1),containerType:z.literal('group'),displayName:z.string().min(1)}).strict(),
-  z.object({containerId:z.string().min(1),containerType:z.literal('channel'),displayName:z.string().min(1)}).strict(),
+  z.object({containerId:z.string().min(1),containerType:z.literal('channel'),displayName:z.string().min(1),autoComments:z.boolean().optional()}).strict(),
   z.object({containerId:z.string().min(1),containerType:z.literal('thread'),parentContainerId:z.string().min(1),parentExternalId:z.string().min(1),displayName:z.string().min(1)}).strict(),
 ])}).strict();
 export type TelegramDomScope=z.infer<typeof telegramScopeResponseSchema>['scope'];
+export const telegramAutoDiscussionRequestSchema = z.discriminatedUnion('type', [
+  z.object({type:z.literal('social.telegram_auto_begin'),pageUrl:safeHttpUrlSchema,postId:z.string().regex(/^[1-9]\d*$/)}).strict(),
+  z.object({type:z.literal('social.telegram_auto_finish'),pageUrl:safeHttpUrlSchema,token:z.string().uuid(),listKey:z.string().regex(/^-[1-9]\d*_[1-9]\d*_thread$/)}).strict(),
+]);
+export const telegramAutoDiscussionBeginResponseSchema=z.object({ok:z.literal(true),token:z.string().uuid()}).strict();
 
 export const facebookScopeRequestSchema=z.object({type:z.literal('social.facebook_scope'),pageUrl:safeHttpUrlSchema}).strict();
 export const facebookScopeResponseSchema=z.object({ok:z.literal(true),scope:z.object({status:z.literal('verified'),containerId:z.string().min(1),containerType:z.enum(['group','page']),displayName:z.string().min(1)}).strict()}).strict();

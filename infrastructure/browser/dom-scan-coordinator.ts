@@ -22,8 +22,17 @@ export const matchesAuthorizedDomTab=(source:DomSource,url:string,targets:readon
     const permitted=targets.filter(t=>t.source===source&&t.enabled&&t.scopeVerified&&t.permissionStatus==='authorized'&&t.preferredMethod==='dom');
     return !!peer&&permitted.some(t=>t.containerType==='thread'
       ? t.containerId===thread&&permitted.some(parent=>parent.containerType==='channel'&&parent.containerId===t.parentContainerId)
-      : t.containerId===peer&&(t.containerType==='channel'||t.containerType==='group'));
+      : thread===undefined&&t.containerId===peer&&(t.containerType==='channel'||t.containerType==='group'));
   }catch{return false;}
+};
+
+const telegramTabScope=(url:string):string|null=>{
+  try{return /^#(-[1-9]\d*(?:_[1-9]\d*)?)(?:\?[^#]*)?$/.exec(new URL(url).hash)?.[1]??null;}catch{return null;}
+};
+const scanIdsForTab=(source:DomSource,url:string,targets:readonly AuthorizedSocialTarget[]):string[]=>{
+  if(source!=='telegram')return targets.map(t=>t.containerId).slice(0,100);
+  const scope=telegramTabScope(url);
+  return scope&&targets.some(t=>t.containerId===scope)?[scope]:[];
 };
 
 interface DomScanDeps{
@@ -59,7 +68,7 @@ export class DomScanCoordinator{
       const targets=await this.permittedTargets(source);
       if(!matchesAuthorizedDomTab(source,url,targets))continue;
       try{
-        const result=await this.deps.send(tabId,source,targets.map(t=>t.containerId));
+        const result=await this.deps.send(tabId,source,scanIdsForTab(source,url,targets));
         return result!==null&&typeof result==='object'&&'ok' in result&&result.ok===true;
       }catch{return false;}
     }
@@ -75,7 +84,11 @@ export class DomScanCoordinator{
       const matches=source==='telegram' ? allTargets.filter(t=>targets.some(allowed=>allowed.containerId===t.containerId||allowed.containerType==='thread'&&allowed.parentContainerId===t.containerId)) : targets;
       await this.deps.settings.set(this.key(source),this.now()+DEFAULT_COLLECTION_CONFIG.defaultPollingIntervalMs);
       const tabs=(await this.deps.listTabs(origins[source])).filter(t=>t.id!==undefined&&t.url&&matchesAuthorizedDomTab(source,t.url,matches));
-      const results=await Promise.allSettled(tabs.flatMap(tab=>tab.id===undefined?[]:[this.deps.send(tab.id,source,targets.map(t=>t.containerId))]));
+      const results=await Promise.allSettled(tabs.flatMap(tab=>{
+        if(tab.id===undefined||!tab.url)return [];
+        const ids=scanIdsForTab(source,tab.url,targets);
+        return ids.length?[this.deps.send(tab.id,source,ids)]:[];
+      }));
       return results.filter(r=>r.status==='fulfilled'&&r.value!==null&&typeof r.value==='object'&&'ok' in r.value&&r.value.ok===true).length;
     }finally{this.active.delete(source);}
   }

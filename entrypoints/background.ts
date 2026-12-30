@@ -1,6 +1,6 @@
 import { defineBackground } from 'wxt/utils/define-background';
 import { ExistingDataAuditEngine } from '@/audit/audit-engine';
-import { socialSourceIdSchema } from '@/core/contracts';
+import { isVerifiedDeliveryRecord, socialSourceIdSchema } from '@/core/contracts';
 import { browser } from 'wxt/browser';
 import { CafefSourceAdapter } from '@/collectors/adapters/cafef';
 import {
@@ -41,12 +41,13 @@ import {
 } from '@/collectors/social';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
 import { notifyRecordsChanged, recordsChangedSchema } from '@/infrastructure/browser/live-record-refresh';
+import { getAutoCommentChannel, TelegramAutoDiscussionAuthorization, withAutoDiscussionTargets } from '@/infrastructure/browser/telegram-auto-discussion';
 import { DomScanCoordinator } from '@/infrastructure/browser/dom-scan-coordinator';
 import { approvedFacebookPageIds, resolveApprovedFacebookScope, resolveApprovedTelegramScope, resolveApprovedZaloScope, verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
 import { createFacebookMessageHandler, DEFAULT_FACEBOOK_CONFIG, FACEBOOK_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/facebook-handlers';
 import { createTelegramMessageHandler, DEFAULT_TELEGRAM_CONFIG, TELEGRAM_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/telegram-handlers';
 import { telegramAuthorizedTargets, telegramRecordAllowed } from '@/infrastructure/browser/telegram-runtime';
-import { facebookScopeRequestSchema, telegramScopeRequestSchema, zaloScopeRequestSchema, zaloProbeResponseSchema } from '@/infrastructure/messaging/social-events';
+import { facebookScopeRequestSchema, telegramScopeRequestSchema, telegramAutoDiscussionRequestSchema, zaloScopeRequestSchema, zaloProbeResponseSchema } from '@/infrastructure/messaging/social-events';
 import { createZaloMessageHandler, DEFAULT_ZALO_CONFIG, ZALO_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/zalo-handlers';
 import {
   facebookConfigPersistedSchema,
@@ -125,7 +126,7 @@ export default defineBackground(() => {
     targets:async(source)=>{
       if(source==='facebook'){const config=await settingsRepository.getOrDefault(FACEBOOK_CONFIG_STORAGE_KEY,facebookConfigPersistedSchema,DEFAULT_FACEBOOK_CONFIG);return config.enabled?config.targets:[];}
       if(source==='zalo'){const config=await settingsRepository.getOrDefault(ZALO_CONFIG_STORAGE_KEY,zaloConfigPersistedSchema,DEFAULT_ZALO_CONFIG);return config.enabled?config.targets:[];}
-      const config=await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY,telegramConfigPersistedSchema,DEFAULT_TELEGRAM_CONFIG);return config.enabled?telegramAuthorizedTargets(config):[];
+      const config=await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY,telegramConfigPersistedSchema,DEFAULT_TELEGRAM_CONFIG);return config.enabled?telegramAuthorizedTargets(await withAutoDiscussionTargets(config,settingsRepository)):[];
     },
     permitted:(origin)=>browser.permissions.contains({origins:[origin]}),
     listTabs:(origin)=>browser.tabs.query({url:origin}),
@@ -231,7 +232,7 @@ export default defineBackground(() => {
       if (record.source === 'telegram') {
         const config = await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY, telegramConfigPersistedSchema, DEFAULT_TELEGRAM_CONFIG);
         const origin = record.collectionMethod === 'public-preview' ? 'https://t.me/*' : record.collectionMethod === 'dom' ? 'https://web.telegram.org/*' : 'https://api.telegram.org/*';
-        return telegramRecordAllowed(config, record) && await browser.permissions.contains({ origins: [origin] });
+        return telegramRecordAllowed(await withAutoDiscussionTargets(config,settingsRepository), record) && await browser.permissions.contains({ origins: [origin] });
       }
       const config = await settingsRepository.getOrDefault(
             'facebook.config',
@@ -257,7 +258,7 @@ export default defineBackground(() => {
       }
       if (record.source === 'telegram') {
         const config = await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY, telegramConfigPersistedSchema, DEFAULT_TELEGRAM_CONFIG);
-        return telegramRecordAllowed(config, record);
+        return telegramRecordAllowed(await withAutoDiscussionTargets(config,settingsRepository), record);
       }
       if (record.source === 'zalo') {
         const config = await settingsRepository.getOrDefault(
@@ -341,6 +342,16 @@ export default defineBackground(() => {
     ensureDatabaseReady: () => initializeDatabase(database),
   });
 
+  const autoDiscussionAuthorization = new TelegramAutoDiscussionAuthorization({
+    settings:settingsRepository,extensionId:browser.runtime.id,
+    loadConfig:()=>settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY,telegramConfigPersistedSchema,DEFAULT_TELEGRAM_CONFIG),
+    isCollectionAllowed:async()=>await settingsRepository.getOrDefault(COLLECTION_DESIRED_STATE_KEY,desiredCollectionStateSchema,'running')==='running'&&await browser.permissions.contains({origins:['https://web.telegram.org/*']}),
+    hasVerifiedPost:async(channelId,postId)=>{
+      const lookup=await persistenceService.lookupPrefetchStatus({sourceId:'telegram',scopeId:channelId,externalId:postId,type:'post',canonicalUrl:null,publishedAt:null,sourceUpdatedAt:null,revision:null},{identityScope:channelId,includeCurrentRecord:true});
+      const record=lookup.currentRecord;
+      return Boolean(record&&record.externalId===postId&&record.metadata['containerId']===channelId&&isVerifiedDeliveryRecord(record));
+    },
+  });
   const currentTabSender = async(sender:MessageSenderInfo):Promise<MessageSenderInfo> => {
     if(sender.tab?.id===undefined)return sender;
     try{
@@ -403,13 +414,18 @@ export default defineBackground(() => {
       }).catch(()=>sendResponse({ok:false}));
       return true;
     }
+    const autoDiscussion=telegramAutoDiscussionRequestSchema.safeParse(message);
+    if(autoDiscussion.success){
+      void initializeDatabase(database).then(async()=>sendResponse(await autoDiscussionAuthorization.handle(autoDiscussion.data,await currentTabSender(sender)))).catch(()=>sendResponse({ok:false}));
+      return true;
+    }
     const telegramScope=telegramScopeRequestSchema.safeParse(message);
     if(telegramScope.success){
       void initializeDatabase(database).then(async()=>{
         const config=await settingsRepository.getOrDefault(TELEGRAM_CONFIG_STORAGE_KEY,telegramConfigPersistedSchema,DEFAULT_TELEGRAM_CONFIG);
         const state=await settingsRepository.getOrDefault(COLLECTION_DESIRED_STATE_KEY,desiredCollectionStateSchema,'running');
-        const scope=config.enabled&&state==='running'&&await browser.permissions.contains({origins:['https://web.telegram.org/*']})?resolveApprovedTelegramScope(telegramScope.data.pageUrl,await currentTabSender(sender),browser.runtime.id,telegramAuthorizedTargets(config)):null;
-        sendResponse(scope?{ok:true,scope}:{ok:false});
+        const scope=config.enabled&&state==='running'&&await browser.permissions.contains({origins:['https://web.telegram.org/*']})?resolveApprovedTelegramScope(telegramScope.data.pageUrl,await currentTabSender(sender),browser.runtime.id,telegramAuthorizedTargets(await withAutoDiscussionTargets(config,settingsRepository))):null;
+        sendResponse(scope?{ok:true,scope:scope.containerType==='channel'?{...scope,autoComments:Boolean(getAutoCommentChannel(config,scope.containerId))}:scope}:{ok:false});
       }).catch(()=>sendResponse({ok:false}));
       return true;
     }
@@ -455,7 +471,7 @@ export default defineBackground(() => {
                   ? telegramConfig.enabled
                   : zaloConfig.enabled;
             socialTargetRegistry.replaceSource('facebook', facebookConfig.targets, facebookConfig.enabled);
-            socialTargetRegistry.replaceSource('telegram', telegramAuthorizedTargets(telegramConfig), telegramConfig.enabled);
+            socialTargetRegistry.replaceSource('telegram', telegramAuthorizedTargets(await withAutoDiscussionTargets(telegramConfig,settingsRepository)), telegramConfig.enabled);
             socialTargetRegistry.replaceSource('zalo', zaloConfig.targets, zaloConfig.enabled);
             const globalStatus = await lifecycle.getStatus();
             if (globalStatus.desiredState !== 'running') {

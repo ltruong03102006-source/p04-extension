@@ -87,7 +87,7 @@ export class TelegramSourceAdapter implements SocialApiCollector {
       this.capabilities,
       target,
     );
-    if (methodSelection.method !== 'official-api') {
+    if (methodSelection.method !== 'official-api' || !this.options.targetRegistry.isAuthorizedForMethod('telegram', target.containerId, 'official-api')) {
       throw createStructuredError({
         code: 'TELEGRAM_TARGET_NOT_ELIGIBLE',
         category: 'PERMISSION_DENIED',
@@ -197,7 +197,15 @@ export class TelegramSourceAdapter implements SocialApiCollector {
         normalized.containerId,
         'official-api',
       );
-      if (!authorized || !this.isFresh(normalized, nowMs)) {
+      if (!authorized) {
+        skippedUpdates += 1;
+        maxHandledUpdateId =
+          maxHandledUpdateId === null
+            ? update.update_id
+            : Math.max(maxHandledUpdateId, update.update_id);
+        continue;
+      }
+      if (!this.isFresh(normalized, nowMs)) {
         skippedUpdates += 1;
         maxHandledUpdateId =
           maxHandledUpdateId === null
@@ -222,16 +230,23 @@ export class TelegramSourceAdapter implements SocialApiCollector {
             collectedAt,
           )
         : {
+            receivedCount: 0,
             acceptedCount: 0,
             rejectedCount: 0,
+            quarantinedCount: 0,
             duplicateCount: 0,
             insertedCount: 0,
             updatedCount: 0,
             unchangedCount: 0,
+            failedCount: 0,
             errors: [],
           };
 
-    const hasFailures = ingestion.rejectedCount > 0 || ingestion.errors.length > 0;
+    const hasFailures =
+      ingestion.failedCount > 0 ||
+      ingestion.errors.some(
+        (error) => error.category === 'PERMISSION_DENIED' || error.retryable,
+      );
     let nextOffset: number | null = offset;
     let checkpointCommitted = false;
 

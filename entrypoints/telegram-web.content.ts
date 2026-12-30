@@ -203,6 +203,7 @@ const extractRecordFromItem = (
       shareCount: shares,
       commentCount: Number.isFinite(commentCount) ? commentCount : null,
       authorSignature,
+      elementRole: textNode?.getAttribute('role') ?? null,
     },
   };
 };

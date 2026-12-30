@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   authorizedSocialTargetSchema,
   buildSocialStableKey,
@@ -15,6 +16,7 @@ import {
   type StructuredError,
 } from '@/core/errors';
 import type { RecordPersistencePort } from '@/persistence';
+import { SocialDataQualityGate, type SocialQualityResult } from './social-quality-gate';
 
 export interface SocialSourceCapabilities {
   readonly source: SocialSourceId;
@@ -55,6 +57,9 @@ export const selectSocialCollectionMethod = (
       method: null,
       reason: 'target_disabled',
     };
+  }
+  if (!target.scopeVerified || target.source === 'zalo') {
+    return { method: null, reason: 'scope_not_verified' };
   }
   if (target.permissionStatus === 'access_restricted') {
     return {
@@ -103,10 +108,30 @@ export class AuthorizedSocialTargetRegistry {
     return `${source}:${containerId.trim()}`;
   }
 
-  register(rawTarget: AuthorizedSocialTarget): AuthorizedSocialTarget {
+  register(
+    rawTarget: z.input<typeof authorizedSocialTargetSchema>,
+  ): AuthorizedSocialTarget {
     const target = authorizedSocialTargetSchema.parse(rawTarget);
     this.targets.set(this.key(target.source, target.containerId), target);
     return target;
+  }
+
+  replaceSource(
+    source: SocialSourceId,
+    rawTargets: readonly AuthorizedSocialTarget[],
+    sourceEnabled = true,
+  ): void {
+    const targets = rawTargets
+      .filter((target) => target.source === source)
+      .map((target) => authorizedSocialTargetSchema.parse(target));
+    for (const [key, target] of this.targets) {
+      if (target.source === source) {
+        this.targets.delete(key);
+      }
+    }
+    for (const target of targets) {
+      this.register({ ...target, enabled: sourceEnabled && target.enabled });
+    }
   }
 
   get(
@@ -130,7 +155,9 @@ export class AuthorizedSocialTargetRegistry {
     if (
       !target ||
       !target.enabled ||
-      target.permissionStatus !== 'authorized'
+      target.permissionStatus !== 'authorized' ||
+      target.scopeVerified !== true ||
+      source === 'zalo'
     ) {
       return false;
     }
@@ -139,26 +166,43 @@ export class AuthorizedSocialTargetRegistry {
 }
 
 export interface SocialIngestionResult {
+  readonly receivedCount: number;
   readonly acceptedCount: number;
   readonly rejectedCount: number;
+  readonly quarantinedCount: number;
   readonly duplicateCount: number;
   readonly insertedCount: number;
   readonly updatedCount: number;
   readonly unchangedCount: number;
+  readonly failedCount: number;
   readonly errors: readonly StructuredError[];
 }
 
 export interface BoundedSocialEventIngestorOptions {
   readonly targetRegistry: AuthorizedSocialTargetRegistry;
   readonly persistence: RecordPersistencePort;
+  readonly qualityGate?: SocialDataQualityGate;
+  readonly quarantine?: {
+    store(
+      record: SocialRecord,
+      result: SocialQualityResult,
+      authorizationCheck?: () => Promise<boolean>,
+    ): Promise<{ readonly observationCount: number }>;
+  };
+  readonly authorizeAtCommit?: (record: SocialRecord) => Promise<boolean>;
+  readonly transactionalAuthorizationCheck?: (
+    record: SocialRecord,
+  ) => () => Promise<boolean>;
   readonly maxBatchSize?: number;
 }
 
 export class BoundedSocialEventIngestor {
   private readonly maxBatchSize: number;
+  private readonly qualityGate: SocialDataQualityGate;
 
   constructor(private readonly options: BoundedSocialEventIngestorOptions) {
     this.maxBatchSize = Math.max(1, Math.min(100, options.maxBatchSize ?? 25));
+    this.qualityGate = options.qualityGate ?? new SocialDataQualityGate();
   }
 
   async ingest(
@@ -166,15 +210,19 @@ export class BoundedSocialEventIngestor {
     source: SocialSourceId,
     method: SocialCollectionMethod,
     collectedAt: string,
+    expectedContainerId?: string,
   ): Promise<SocialIngestionResult> {
     if (rawEvents.length > this.maxBatchSize) {
       return {
+        receivedCount: rawEvents.length,
         acceptedCount: 0,
         rejectedCount: rawEvents.length,
+        quarantinedCount: 0,
         duplicateCount: 0,
         insertedCount: 0,
         updatedCount: 0,
         unchangedCount: 0,
+        failedCount: 0,
         errors: [
           createStructuredError({
             code: 'SOCIAL_BATCH_LIMIT_EXCEEDED',
@@ -190,11 +238,13 @@ export class BoundedSocialEventIngestor {
     const errors: StructuredError[] = [];
     const seenKeys = new Set<string>();
     let rejectedCount = 0;
+    let quarantinedCount = 0;
     let duplicateCount = 0;
     let acceptedCount = 0;
     let insertedCount = 0;
     let updatedCount = 0;
     let unchangedCount = 0;
+    let failedCount = 0;
 
     for (const raw of rawEvents) {
       const parsed = socialRecordSchema.safeParse(raw);
@@ -228,6 +278,23 @@ export class BoundedSocialEventIngestor {
       }
 
       if (
+        expectedContainerId !== undefined &&
+        event.containerId !== expectedContainerId
+      ) {
+        rejectedCount += 1;
+        errors.push(
+          createStructuredError({
+            code: 'SCOPE_NOT_ALLOWED',
+            category: 'PERMISSION_DENIED',
+            message: 'Social event scope does not match the authorized batch scope.',
+            sourceId: source,
+            retryable: false,
+          }),
+        );
+        continue;
+      }
+
+      if (
         !this.options.targetRegistry.isAuthorizedForMethod(
           event.source,
           event.containerId,
@@ -247,48 +314,164 @@ export class BoundedSocialEventIngestor {
         continue;
       }
 
+      const quality = this.qualityGate.evaluate(event, {
+        source,
+        scopeId: expectedContainerId ?? event.containerId,
+        runId: null,
+        evaluatedAt: collectedAt,
+      });
+      const authorizationCheck = this.options.transactionalAuthorizationCheck?.(event);
+      if (
+        !this.options.targetRegistry.isAuthorizedForMethod(
+          event.source,
+          event.containerId,
+          method,
+        ) ||
+        (this.options.authorizeAtCommit &&
+          !(await this.options.authorizeAtCommit(event)))
+      ) {
+        rejectedCount += 1;
+        errors.push(createStructuredError({
+          code: 'AUTHORIZATION_REVOKED',
+          category: 'PERMISSION_DENIED',
+          message: 'Social collection authorization was revoked.',
+          sourceId: source,
+          retryable: false,
+        }));
+        continue;
+      }
+      if (quality.decision === 'rejected') {
+        rejectedCount += 1;
+        errors.push(createStructuredError({
+          code: quality.reasons[0] ?? 'INVALID_RECORD_SCHEMA',
+          category: 'VALIDATION_ERROR',
+          message: 'Social record failed quality validation.',
+          sourceId: source,
+          retryable: false,
+        }));
+        continue;
+      }
+      if (quality.decision === 'quarantined') {
+        if (!this.options.quarantine) {
+          failedCount += 1;
+          errors.push(createStructuredError({
+            code: 'QUARANTINE_UNAVAILABLE',
+            category: 'STORAGE_ERROR',
+            message: 'Social quarantine storage is unavailable.',
+            sourceId: source,
+            retryable: true,
+          }));
+          continue;
+        }
+        try {
+          const stored = await this.options.quarantine.store(
+            event,
+            quality,
+            authorizationCheck,
+          );
+          if (stored.observationCount === 1) {
+            quarantinedCount += 1;
+          } else {
+            duplicateCount += 1;
+          }
+        } catch {
+          failedCount += 1;
+          errors.push(createStructuredError({
+            code: 'QUARANTINE_WRITE_FAILED',
+            category: 'STORAGE_ERROR',
+            message: 'Unable to store social quarantine candidate.',
+            sourceId: source,
+            retryable: true,
+          }));
+        }
+        continue;
+      }
+
       const stableKey = buildSocialStableKey(event);
       if (seenKeys.has(stableKey)) {
         duplicateCount += 1;
         continue;
       }
-      seenKeys.add(stableKey);
-
-      const financialRecord = toFinancialRecordFromSocial(event);
-      const outcome = await this.options.persistence.persist({
-        sourceId: financialRecord.sourceId,
-        type: financialRecord.type,
-        identityScope: event.containerId,
-        externalId: event.externalId,
-        sourceStableKey: event.externalId === null ? stableKey : null,
-        title: financialRecord.title,
-        content: financialRecord.content,
-        canonicalUrl: financialRecord.canonicalUrl,
-        author: financialRecord.author,
-        parentId: financialRecord.parentId,
-        publishedAt: financialRecord.publishedAt,
-        sourceUpdatedAt: financialRecord.sourceUpdatedAt,
-        collectedAt,
-        metadata: financialRecord.metadata,
-      });
-
       acceptedCount += 1;
-      if (outcome.action === 'inserted') {
-        insertedCount += 1;
-      } else if (outcome.action === 'updated') {
-        updatedCount += 1;
-      } else {
-        unchangedCount += 1;
+      try {
+        const financialRecord = toFinancialRecordFromSocial(event);
+        const lookup = await this.options.persistence.lookupPrefetchStatus(
+          {
+            sourceId: event.source,
+            scopeId: event.containerId,
+            externalId: event.externalId,
+            type: event.type,
+            canonicalUrl: financialRecord.canonicalUrl,
+            publishedAt: event.publishedAt,
+            sourceUpdatedAt: event.updatedAt,
+            revision: event.updatedAt,
+          },
+          { identityScope: event.containerId },
+        );
+        if (lookup.status === 'identity-conflict') {
+          if (!this.options.quarantine) {
+            throw new Error('QUARANTINE_UNAVAILABLE');
+          }
+          const stored = await this.options.quarantine.store(event, {
+            ...quality,
+            decision: 'quarantined',
+            reasons: ['IDENTITY_CONFLICT'],
+          }, authorizationCheck);
+          if (stored.observationCount === 1) {
+            quarantinedCount += 1;
+          } else {
+            duplicateCount += 1;
+          }
+          acceptedCount -= 1;
+          continue;
+        }
+        const outcome = await this.options.persistence.persist({
+          sourceId: financialRecord.sourceId,
+          type: financialRecord.type,
+          identityScope: event.containerId,
+          externalId: event.externalId,
+          sourceStableKey: event.externalId === null ? stableKey : null,
+          title: financialRecord.title,
+          content: financialRecord.content,
+          canonicalUrl: financialRecord.canonicalUrl,
+          author: financialRecord.author,
+          parentId: financialRecord.parentId,
+          publishedAt: financialRecord.publishedAt,
+          sourceUpdatedAt: financialRecord.sourceUpdatedAt,
+          collectedAt,
+          metadata: financialRecord.metadata,
+          ...(authorizationCheck ? { authorizationCheck } : {}),
+        });
+        seenKeys.add(stableKey);
+        if (outcome.action === 'inserted') {
+          insertedCount += 1;
+        } else if (outcome.action === 'updated') {
+          updatedCount += 1;
+        } else {
+          unchangedCount += 1;
+        }
+      } catch {
+        failedCount += 1;
+        errors.push(createStructuredError({
+          code: 'SOCIAL_PERSISTENCE_FAILED',
+          category: 'STORAGE_ERROR',
+          message: 'Unable to persist authorized social record.',
+          sourceId: source,
+          retryable: true,
+        }));
       }
     }
 
     return {
+      receivedCount: rawEvents.length,
       acceptedCount,
       rejectedCount,
+      quarantinedCount,
       duplicateCount,
       insertedCount,
       updatedCount,
       unchangedCount,
+      failedCount,
       errors,
     };
   }

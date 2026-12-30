@@ -142,6 +142,7 @@ describe('Phase 9.3 Telegram Web DOM collection infrastructure', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -166,6 +167,7 @@ describe('Phase 9.3 Telegram Web DOM collection infrastructure', () => {
       enabled: true,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -249,6 +251,7 @@ describe('Phase 9.3 Telegram Web DOM collection infrastructure', () => {
       enabled: false,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'disabled',
     });
 
@@ -282,6 +285,7 @@ describe('Phase 9.3 Telegram Web DOM collection infrastructure', () => {
       enabled: true,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
     const ingestor = new BoundedSocialEventIngestor({

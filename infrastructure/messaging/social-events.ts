@@ -29,12 +29,15 @@ export type SocialDomEventMessage = z.infer<typeof socialDomEventMessageSchema>;
 
 export const socialDomEventAckSchema = z
   .object({
+    receivedCount: z.number().int().nonnegative(),
     acceptedCount: z.number().int().nonnegative(),
     rejectedCount: z.number().int().nonnegative(),
+    quarantinedCount: z.number().int().nonnegative(),
     duplicateCount: z.number().int().nonnegative(),
     insertedCount: z.number().int().nonnegative(),
     updatedCount: z.number().int().nonnegative(),
     unchangedCount: z.number().int().nonnegative(),
+    failedCount: z.number().int().nonnegative(),
   })
   .strict();
 

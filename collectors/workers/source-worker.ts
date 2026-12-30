@@ -42,6 +42,7 @@ import {
 export interface SourceWorkerDependencies {
   readonly registry: SourceRegistry;
   readonly persistence: RecordPersistencePort;
+  readonly quarantine?: ConstructorParameters<typeof ProcessingPipeline>[1];
   readonly checkpointRepository: CheckpointRepository;
   readonly sourceStateRepository: DexieSourceStateRepository;
   readonly runRepository: DexieCollectionRunRepository;
@@ -168,7 +169,7 @@ export class SourceWorker {
     this.createRunId =
       deps.createRunId ??
       (() => `run_${this.now()}_${(runCounter += 1)}`);
-    this.pipeline = new ProcessingPipeline(deps.persistence);
+    this.pipeline = new ProcessingPipeline(deps.persistence, deps.quarantine);
   }
 
   async execute(input: RunSourceJobInput): Promise<RunSourceJobResult> {
@@ -309,10 +310,15 @@ export class SourceWorker {
           adapter,
           collectedAt: batchCollectedAt,
           checkpoint: baseCheckpoint,
+          runId,
           ownershipGuard: { ownerId: runId, generation },
         });
         metrics = {
           ...metrics,
+          receivedCount: metrics.receivedCount + batchRecords.length,
+          acceptedCount: metrics.acceptedCount + pipelineResult.validCount,
+          rejectedCount: metrics.rejectedCount + pipelineResult.rejectedCount,
+          quarantinedCount: metrics.quarantinedCount + pipelineResult.quarantinedCount,
           invalidCount: metrics.invalidCount + pipelineResult.invalidCount,
           insertedCount: metrics.insertedCount + pipelineResult.insertedCount,
           updatedCount: metrics.updatedCount + pipelineResult.updatedCount,
@@ -326,7 +332,7 @@ export class SourceWorker {
           ...runRecord,
           metrics,
         });
-        if (pipelineResult.invalidCount > 0) {
+        if (pipelineResult.errors.length > 0) {
           throw (
             pipelineResult.errors[0] ??
             createStructuredError({

@@ -65,6 +65,7 @@ export type {
   SettingEntity,
   SourceEntity,
   SourceStateEntity,
+  SocialQuarantineEntity,
 } from './entities/entities';
 export {
   DexieCheckpointRepository,
@@ -91,6 +92,7 @@ export {
 } from './repositories/source-state-repository';
 export { DexieSettingsRepository } from './repositories/settings-repository';
 export { DexieRecordVersionRepository } from './repositories/version-repository';
+export { DexieSocialQuarantineRepository } from './repositories/social-quarantine-repository';
 export {
   RecordPersistenceService,
   type RecordPersistenceServiceDependencies,

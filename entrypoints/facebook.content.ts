@@ -160,7 +160,13 @@ export default defineContentScript({
         if (parsed.status !== 'parsed' || sentIds.has(parsed.record.id)) {
           continue;
         }
-        events.push(parsed.record);
+        events.push({
+          ...parsed.record,
+          metadata: {
+            ...parsed.record.metadata,
+            elementRole: el.getAttribute('role'),
+          },
+        });
       }
 
       if (events.length < MAX_BATCH_SIZE) {

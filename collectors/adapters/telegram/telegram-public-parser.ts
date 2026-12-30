@@ -1,18 +1,5 @@
 export const TELEGRAM_PUBLIC_BASE_URL = 'https://t.me';
 
-export const TELEGRAM_PUBLIC_CHANNELS: readonly string[] = [
-  'Richkidtradings',
-  'TacchienUnderground',
-  'FinancialStreetVN',
-  'tradecoinundergroundchannel',
-  'MarginUnderground',
-  'AirdropUGChannel',
-  'AltcoinSignalUG',
-  'HocvienUndergroundNew',
-  'chungkhoanUG',
-  'LucyZubuUG',
-];
-
 export interface ParsedTelegramPublicPost {
   readonly externalId: string;
   readonly postId: string;

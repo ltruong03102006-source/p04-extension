@@ -52,6 +52,9 @@ export default defineContentScript({
         return;
       }
       const scan = scanZaloMessageView(wrapRoot(document), MAX_BATCH_SIZE);
+      if (!scan.isGroupVerified || !scan.persistenceAllowed) {
+        return;
+      }
       const groupId = scan.groupId;
       if (!groupId || !groupId.startsWith('g')) {
         return;

@@ -95,6 +95,7 @@ export const authorizedSocialTargetSchema = z
     containerType: socialContainerTypeSchema,
     displayName: z.string().min(1),
     enabled: z.boolean().default(false),
+    scopeVerified: z.boolean().default(false),
     preferredMethod: socialCollectionMethodSchema,
     permissionStatus: socialPermissionStatusSchema,
     collectionStatus: socialRuntimeStatusSchema,

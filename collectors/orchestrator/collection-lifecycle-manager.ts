@@ -7,6 +7,7 @@ import type {
 } from '@/persistence';
 import {
   COLLECTION_DESIRED_STATE_KEY,
+  collectionRunMetricsSchema,
   desiredCollectionStateSchema,
   type CollectionRunSummary,
   type DesiredCollectionState,
@@ -49,7 +50,7 @@ const mapRunToSummary = (run: CollectionRunEntity): CollectionRunSummary => ({
   attempt: run.attempt,
   startedAt: run.startedAt,
   completedAt: run.completedAt,
-  metrics: run.metrics,
+  metrics: collectionRunMetricsSchema.parse(run.metrics),
   error: run.error,
 });
 
@@ -65,7 +66,7 @@ export class CollectionLifecycleManager {
     return this.deps.settingsRepository.getOrDefault(
       COLLECTION_DESIRED_STATE_KEY,
       desiredCollectionStateSchema,
-      'stopped',
+      'running',
     );
   }
 

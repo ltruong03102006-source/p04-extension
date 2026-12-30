@@ -554,7 +554,7 @@ describe('Collector Engine integration', () => {
     });
 
     const manual = await h.lifecycle.runNow('recover-src');
-    expect(manual.status.desiredState).toBe('stopped');
+    expect(manual.status.desiredState).toBe('running');
     expect(manual.results[0]?.status).toBe('completed');
     const oldRun = await h.runRepository.get('dead-worker');
     expect(oldRun?.status).toBe('interrupted');

@@ -204,6 +204,7 @@ describe('Phase 9.2 Telegram Official API collector', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
     targetRegistry.register({
@@ -214,6 +215,7 @@ describe('Phase 9.2 Telegram Official API collector', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -278,6 +280,8 @@ describe('Phase 9.2 Telegram Official API collector', () => {
 
     const cp = await checkpointRepo.get('telegram', TELEGRAM_UPDATES_SCOPE_ID);
     expect(cp?.cursor).toBe('103');
+    expect(await db.records.count()).toBe(2);
+    expect(await db.outbox.count()).toBe(2);
 
     batch = [
       {
@@ -301,7 +305,7 @@ describe('Phase 9.2 Telegram Official API collector', () => {
     expect(await recordRepo.count('telegram')).toBe(2);
   });
 
-  it('does not advance offset when ingestion fails', async () => {
+  it.each([false, true])('does not advance offset on storage failure or authorization denial (denied=%s)', async (denied) => {
     const db = new FinancialCollectorDatabase(
       `test-telegram-fail-${(dbSeq += 1)}`,
     );
@@ -318,6 +322,7 @@ describe('Phase 9.2 Telegram Official API collector', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -344,7 +349,7 @@ describe('Phase 9.2 Telegram Official API collector', () => {
     });
 
     const failingIngestor = new BoundedSocialEventIngestor({
-      targetRegistry: new AuthorizedSocialTargetRegistry(),
+      targetRegistry: denied ? new AuthorizedSocialTargetRegistry() : targetRegistry,
       persistence: {
         persist: async () => {
           throw new Error('should not be called');
@@ -374,6 +379,8 @@ describe('Phase 9.2 Telegram Official API collector', () => {
 
     const res = await adapter.pollUpdates();
     expect(res.checkpointCommitted).toBe(false);
+    expect(res.ingestion.failedCount).toBe(denied ? 0 : 1);
+    expect(res.ingestion.rejectedCount).toBe(denied ? 1 : 0);
     expect(await checkpointRepo.get('telegram', TELEGRAM_UPDATES_SCOPE_ID)).toBeNull();
   });
 });

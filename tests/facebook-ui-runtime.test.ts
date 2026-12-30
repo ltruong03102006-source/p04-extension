@@ -63,7 +63,7 @@ describe('Phase 9.4 Facebook monitoring & configuration runtime handlers', () =>
     expect(status).toMatchObject({
       ok: true,
       data: {
-        enabled: false,
+        enabled: true,
         officialApiStatus: 'unavailable',
         recordCount: 0,
         targets: [],
@@ -108,7 +108,8 @@ describe('Phase 9.4 Facebook monitoring & configuration runtime handlers', () =>
         targets: [
           {
             containerId: 'group-123',
-            permissionStatus: 'authorization_required',
+            permissionStatus: 'authorized',
+            scopeVerified: true,
           },
         ],
       },

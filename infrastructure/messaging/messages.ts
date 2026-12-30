@@ -444,6 +444,10 @@ export const collectionRunItemSchema = z
       .object({
         discoveredCount: z.number().int().nonnegative(),
         fetchedCount: z.number().int().nonnegative(),
+        receivedCount: z.number().int().nonnegative().default(0),
+        acceptedCount: z.number().int().nonnegative().default(0),
+        rejectedCount: z.number().int().nonnegative().default(0),
+        quarantinedCount: z.number().int().nonnegative().default(0),
         insertedCount: z.number().int().nonnegative(),
         updatedCount: z.number().int().nonnegative(),
         unchangedCount: z.number().int().nonnegative(),

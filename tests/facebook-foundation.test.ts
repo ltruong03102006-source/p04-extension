@@ -170,6 +170,7 @@ describe('Phase 9.4.1-9.4.2 Facebook post collection foundation', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -209,6 +210,7 @@ describe('Phase 9.4.1-9.4.2 Facebook post collection foundation', () => {
       enabled: true,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 

@@ -1,3 +1,4 @@
+import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { AuthorizedSocialTargetRegistry } from '@/collectors/social';
 import {
   createStructuredError,
@@ -21,8 +22,8 @@ import {
 
 export const ZALO_CONFIG_STORAGE_KEY = 'zalo.config';
 
-const DEFAULT_ZALO_CONFIG: ZaloConfigPersisted = {
-  enabled: false,
+export const DEFAULT_ZALO_CONFIG: ZaloConfigPersisted = {
+  enabled: true,
   targets: [],
   lastSuccessfulAt: null,
 };
@@ -37,7 +38,6 @@ export interface ZaloHandlerDeps {
 
 export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
   let lastError: StructuredError | null = null;
-  let hydrated = false;
 
   const loadConfig = async (): Promise<ZaloConfigPersisted> => {
     await deps.ensureDatabaseReady();
@@ -46,13 +46,9 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
       zaloConfigPersistedSchema,
       DEFAULT_ZALO_CONFIG,
     );
-    if (!hydrated) {
-      for (const target of config.targets) {
-        deps.targetRegistry.register(target);
-      }
-      hydrated = true;
-    }
-    return config;
+    const targets = config.targets.filter((target) => target.source === 'zalo');
+    deps.targetRegistry.replaceSource('zalo', targets, config.enabled);
+    return { ...config, targets };
   };
 
   const saveConfig = async (config: ZaloConfigPersisted): Promise<void> => {
@@ -107,41 +103,40 @@ export const createZaloMessageHandler = (deps: ZaloHandlerDeps) => {
         case 'zalo.upsert_target': {
           const config = await loadConfig();
           const containerId = message.payload.containerId.trim();
-          const existing = deps.targetRegistry.get('zalo', containerId);
-          deps.targetRegistry.register({
+          const existing = config.targets.find(
+            (target) => target.containerId === containerId,
+          );
+          const permissionStatus =
+            existing?.permissionStatus === 'access_restricted'
+              ? 'access_restricted'
+              : 'authorization_required';
+          const target: AuthorizedSocialTarget = {
             source: 'zalo',
             containerId,
             containerType: 'group',
             displayName: message.payload.displayName.trim(),
             enabled: message.payload.enabled,
+            scopeVerified: false,
             preferredMethod: 'dom',
-            permissionStatus:
-              existing?.permissionStatus ?? 'authorized',
-            collectionStatus: message.payload.enabled ? 'ready' : 'disabled',
-          });
+            permissionStatus,
+            collectionStatus: message.payload.enabled ? permissionStatus : 'disabled',
+          };
           await saveConfig({
             ...config,
-            targets: [...deps.targetRegistry.list('zalo')],
+            targets: [
+              ...config.targets.filter((item) => item.containerId !== containerId),
+              target,
+            ],
           });
           return createSuccessResponse(await buildStatus());
         }
         case 'zalo.remove_target': {
           const config = await loadConfig();
           const targetId = message.payload.containerId.trim();
-          const remaining = deps.targetRegistry
-            .list('zalo')
-            .filter((item) => item.containerId !== targetId);
-          await saveConfig({ ...config, targets: remaining });
-          const remainingIds = new Set(remaining.map((item) => item.containerId));
-          for (const target of deps.targetRegistry.list('zalo')) {
-            if (!remainingIds.has(target.containerId)) {
-              deps.targetRegistry.register({
-                ...target,
-                enabled: false,
-                collectionStatus: 'disabled',
-              });
-            }
-          }
+          const targets = config.targets.filter(
+            (item) => item.containerId !== targetId,
+          );
+          await saveConfig({ ...config, targets });
           return createSuccessResponse(await buildStatus());
         }
       }

@@ -1,3 +1,4 @@
+import type { AuthorizedSocialTarget } from '@/core/contracts';
 import type { AuthorizedSocialTargetRegistry } from '@/collectors/social';
 import {
   createStructuredError,
@@ -21,8 +22,8 @@ import {
 
 export const FACEBOOK_CONFIG_STORAGE_KEY = 'facebook.config';
 
-const DEFAULT_FACEBOOK_CONFIG: FacebookConfigPersisted = {
-  enabled: false,
+export const DEFAULT_FACEBOOK_CONFIG: FacebookConfigPersisted = {
+  enabled: true,
   targets: [],
   lastSuccessfulAt: null,
 };
@@ -37,7 +38,6 @@ export interface FacebookHandlerDeps {
 
 export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
   let lastError: StructuredError | null = null;
-  let hydrated = false;
 
   const loadConfig = async (): Promise<FacebookConfigPersisted> => {
     await deps.ensureDatabaseReady();
@@ -46,13 +46,9 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
       facebookConfigPersistedSchema,
       DEFAULT_FACEBOOK_CONFIG,
     );
-    if (!hydrated) {
-      for (const target of config.targets) {
-        deps.targetRegistry.register(target);
-      }
-      hydrated = true;
-    }
-    return config;
+    const targets = config.targets.filter((target) => target.source === 'facebook');
+    deps.targetRegistry.replaceSource('facebook', targets, config.enabled);
+    return { ...config, targets };
   };
 
   const saveConfig = async (
@@ -67,7 +63,7 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
     return {
       enabled: config.enabled,
       officialApiStatus: 'unavailable',
-      targets: [...deps.targetRegistry.list('facebook')],
+      targets: config.targets,
       recordCount,
       lastSuccessfulAt: config.lastSuccessfulAt,
       lastError,
@@ -108,45 +104,44 @@ export const createFacebookMessageHandler = (deps: FacebookHandlerDeps) => {
         case 'facebook.upsert_target': {
           const config = await loadConfig();
           const containerId = message.payload.containerId.trim();
-          const existing = deps.targetRegistry.get('facebook', containerId);
-          deps.targetRegistry.register({
+          const existing = config.targets.find(
+            (target) => target.containerId === containerId,
+          );
+          const permissionStatus =
+            existing?.permissionStatus === 'access_restricted'
+              ? 'access_restricted'
+              : 'authorized';
+          const target: AuthorizedSocialTarget = {
             source: 'facebook',
             containerId,
             containerType: message.payload.containerType,
             displayName: message.payload.displayName.trim(),
             enabled: message.payload.enabled,
+            scopeVerified: true,
             preferredMethod: 'dom',
-            permissionStatus:
-              existing?.permissionStatus ?? 'authorization_required',
+            permissionStatus,
             collectionStatus: message.payload.enabled
-              ? existing?.permissionStatus === 'authorized'
+              ? permissionStatus === 'authorized'
                 ? 'ready'
-                : 'authorization_required'
+                : 'access_restricted'
               : 'disabled',
-          });
+          };
           await saveConfig({
             ...config,
-            targets: [...deps.targetRegistry.list('facebook')],
+            targets: [
+              ...config.targets.filter((item) => item.containerId !== containerId),
+              target,
+            ],
           });
           return createSuccessResponse(await buildStatus());
         }
         case 'facebook.remove_target': {
           const config = await loadConfig();
           const targetId = message.payload.containerId.trim();
-          const remaining = deps.targetRegistry
-            .list('facebook')
-            .filter((item) => item.containerId !== targetId);
-          await saveConfig({ ...config, targets: remaining });
-          const remainingIds = new Set(remaining.map((item) => item.containerId));
-          for (const target of deps.targetRegistry.list('facebook')) {
-            if (!remainingIds.has(target.containerId)) {
-              deps.targetRegistry.register({
-                ...target,
-                enabled: false,
-                collectionStatus: 'disabled',
-              });
-            }
-          }
+          const targets = config.targets.filter(
+            (item) => item.containerId !== targetId,
+          );
+          await saveConfig({ ...config, targets });
           return createSuccessResponse(await buildStatus());
         }
       }

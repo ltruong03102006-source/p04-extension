@@ -197,6 +197,7 @@ export interface PersistRecordInput {
   readonly metadata: JsonObject;
   readonly stableContentMetadata?: JsonObject;
   readonly urlPolicy?: UrlNormalizationPolicy;
+  readonly authorizationCheck?: () => Promise<boolean>;
 }
 
 export interface PersistRecordBatchOptions {

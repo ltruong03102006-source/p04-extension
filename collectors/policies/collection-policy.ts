@@ -87,6 +87,10 @@ export const collectionRunMetricsSchema = z
   .object({
     discoveredCount: z.number().int().nonnegative(),
     fetchedCount: z.number().int().nonnegative(),
+    receivedCount: z.number().int().nonnegative().default(0),
+    acceptedCount: z.number().int().nonnegative().default(0),
+    rejectedCount: z.number().int().nonnegative().default(0),
+    quarantinedCount: z.number().int().nonnegative().default(0),
     insertedCount: z.number().int().nonnegative(),
     updatedCount: z.number().int().nonnegative(),
     unchangedCount: z.number().int().nonnegative(),
@@ -106,6 +110,10 @@ export type CollectionRunMetrics = z.infer<typeof collectionRunMetricsSchema>;
 export const createEmptyRunMetrics = (): CollectionRunMetrics => ({
   discoveredCount: 0,
   fetchedCount: 0,
+  receivedCount: 0,
+  acceptedCount: 0,
+  rejectedCount: 0,
+  quarantinedCount: 0,
   insertedCount: 0,
   updatedCount: 0,
   unchangedCount: 0,

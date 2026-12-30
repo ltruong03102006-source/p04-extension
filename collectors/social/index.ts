@@ -9,3 +9,10 @@ export {
   type SocialMethodSelectionResult,
   type SocialSourceCapabilities,
 } from './social-foundation';
+export {
+  SocialDataQualityGate,
+  SOCIAL_QUALITY_POLICY_VERSION,
+  type SocialQualityContext,
+  type SocialQualityReason,
+  type SocialQualityResult,
+} from './social-quality-gate';

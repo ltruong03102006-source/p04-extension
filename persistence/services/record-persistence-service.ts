@@ -405,8 +405,22 @@ export class RecordPersistenceService implements RecordPersistencePort {
           this.db.recordIdentities,
           this.db.recordVersions,
           this.db.outbox,
+          this.db.settings,
         ],
-        async () => this.applyPreparedInTransaction(prepared),
+        async () => {
+          if (
+            input.authorizationCheck &&
+            !(await input.authorizationCheck())
+          ) {
+            throw createPersistenceError(
+              'AUTHORIZATION_REVOKED',
+              'PERMISSION_DENIED',
+              'Social collection authorization was revoked before commit.',
+              { sourceId: input.sourceId, retryable: false },
+            );
+          }
+          return this.applyPreparedInTransaction(prepared);
+        },
       );
     } catch (error) {
       throw mapToPersistenceError(

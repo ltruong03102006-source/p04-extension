@@ -131,6 +131,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       enabled: false,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'disabled',
     });
     expect(target.enabled).toBe(false);
@@ -155,6 +156,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
     expect(
@@ -213,6 +215,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       enabled: true,
       preferredMethod: 'official-api',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
     registry.register({
@@ -223,6 +226,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       enabled: true,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
 
@@ -249,6 +253,7 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       enabled: true,
       preferredMethod: 'dom',
       permissionStatus: 'authorized',
+      scopeVerified: true,
       collectionStatus: 'ready',
     });
     const postDomSameContent = makeSocialEvent({ collectionMethod: 'dom' });
@@ -296,11 +301,28 @@ describe('Phase 9.0-9.1 hybrid social collection foundation', () => {
       'dom',
       '2026-12-29T04:04:00.000Z',
     );
-    expect(fourth.insertedCount).toBe(1);
+    expect(fourth.insertedCount).toBe(0);
+    expect(fourth.rejectedCount).toBe(1);
+
+    const mismatchedScope = makeSocialEvent({
+      id: 'telegram:post:other:401',
+      externalId: '401',
+      containerId: 'other',
+      collectionMethod: 'dom',
+    });
+    const scopeRejected = await ingestor.ingest(
+      [mismatchedScope],
+      'telegram',
+      'dom',
+      '2026-12-29T04:05:00.000Z',
+      'chan-1',
+    );
+    expect(scopeRejected.insertedCount).toBe(0);
+    expect(scopeRejected.rejectedCount).toBe(1);
 
     const recordRepo = new DexieFinancialRecordRepository(db);
     expect(await recordRepo.count('telegram')).toBe(2);
-    expect(await recordRepo.count('zalo')).toBe(1);
+    expect(await recordRepo.count('zalo')).toBe(0);
 
     const downloader = new MemoryDownloader();
     const dispatcher = new DeliveryDispatcher({

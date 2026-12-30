@@ -5,6 +5,7 @@ import {
   type FinancialRecord,
   type RawSourceRecord,
   type SourceItemReference,
+  type SocialRecord,
 } from '@/core/contracts';
 import {
   createStructuredError,
@@ -23,6 +24,7 @@ import type {
   RecordPersistencePort,
 } from '@/persistence';
 import type { SourceAdapter } from '../contracts';
+import type { SocialQualityResult } from '../social/social-quality-gate';
 
 const SENSITIVE_KEY_PATTERN =
   /^(cookie|cookies|authorization|access_?token|session_?token|password|secret|api_?key)$/i;
@@ -242,11 +244,14 @@ export interface PipelineBatchInput {
     readonly generation: number;
   };
   readonly urlPolicy?: UrlNormalizationPolicy;
+  readonly runId?: string;
 }
 
 export interface PipelineBatchResult {
   readonly validCount: number;
   readonly invalidCount: number;
+  readonly rejectedCount: number;
+  readonly quarantinedCount: number;
   readonly insertedCount: number;
   readonly updatedCount: number;
   readonly unchangedCount: number;
@@ -258,7 +263,12 @@ export interface PipelineBatchResult {
 }
 
 export class ProcessingPipeline {
-  constructor(private readonly persistence: RecordPersistencePort) {}
+  constructor(
+    private readonly persistence: RecordPersistencePort,
+    private readonly quarantine?: {
+      store(record: SocialRecord, result: SocialQualityResult): Promise<{ readonly observationCount: number }>;
+    },
+  ) {}
 
   async shouldFetchReference(
     reference: SourceItemReference,
@@ -271,10 +281,50 @@ export class ProcessingPipeline {
   async processBatch(input: PipelineBatchInput): Promise<PipelineBatchResult> {
     const validInputs: PersistRecordInput[] = [];
     const errors: StructuredError[] = [];
+    let rejectedCount = 0;
+    let quarantinedCount = 0;
     let highWatermark: string | null = input.checkpoint.highWatermark;
     let lastSeenExternalId: string | null = input.checkpoint.lastSeenExternalId;
 
     for (const raw of input.rawRecords) {
+      if (input.adapter.evaluateQuality) {
+        const quality = input.adapter.evaluateQuality(
+          raw,
+          input.runId ?? null,
+          input.collectedAt,
+        );
+        if (quality.decision === 'rejected') {
+          rejectedCount += 1;
+          continue;
+        }
+        if (quality.decision === 'quarantined') {
+          if (!quality.record || !this.quarantine) {
+            errors.push(createStructuredError({
+              code: 'QUARANTINE_UNAVAILABLE',
+              category: 'STORAGE_ERROR',
+              message: 'Unable to store social quarantine candidate.',
+              sourceId: input.adapter.id,
+              retryable: true,
+            }));
+            continue;
+          }
+          try {
+            const stored = await this.quarantine.store(quality.record, quality);
+            if (stored.observationCount === 1) {
+              quarantinedCount += 1;
+            }
+          } catch {
+            errors.push(createStructuredError({
+              code: 'QUARANTINE_WRITE_FAILED',
+              category: 'STORAGE_ERROR',
+              message: 'Unable to store social quarantine candidate.',
+              sourceId: input.adapter.id,
+              retryable: true,
+            }));
+          }
+          continue;
+        }
+      }
       const normalized = normalizeAndValidateRecord(
         raw,
         input.adapter,
@@ -301,11 +351,13 @@ export class ProcessingPipeline {
     if (errors.length > 0) {
       return {
         validCount: validInputs.length,
-        invalidCount: errors.length,
+        invalidCount: errors.length + rejectedCount,
+        rejectedCount,
+        quarantinedCount,
         insertedCount: 0,
         updatedCount: 0,
         unchangedCount: 0,
-        failedCount: 0,
+        failedCount: errors.length,
         checkpointCommitted: false,
         highWatermark: input.checkpoint.highWatermark,
         lastSeenExternalId: input.checkpoint.lastSeenExternalId,
@@ -328,7 +380,9 @@ export class ProcessingPipeline {
 
     return {
       validCount: validInputs.length,
-      invalidCount: 0,
+      invalidCount: rejectedCount,
+      rejectedCount,
+      quarantinedCount,
       insertedCount: batchResult.inserted,
       updatedCount: batchResult.updated,
       unchangedCount: batchResult.unchanged,

@@ -12,7 +12,11 @@ import {
   CollectionLifecycleManager,
   CollectionOrchestrator,
 } from '@/collectors/orchestrator';
-import { DEFAULT_COLLECTION_CONFIG } from '@/collectors/policies';
+import {
+  COLLECTION_DESIRED_STATE_KEY,
+  DEFAULT_COLLECTION_CONFIG,
+  desiredCollectionStateSchema,
+} from '@/collectors/policies';
 import { SourceRateLimiter } from '@/collectors/rate-limit';
 import { SourceRegistry } from '@/collectors/registry';
 import { CollectionScheduler } from '@/collectors/scheduler';
@@ -35,10 +39,16 @@ import {
   BoundedSocialEventIngestor,
 } from '@/collectors/social';
 import { createMessageRouter } from '@/infrastructure/browser/background-handlers';
-import { createFacebookMessageHandler } from '@/infrastructure/browser/facebook-handlers';
-import { createTelegramMessageHandler } from '@/infrastructure/browser/telegram-handlers';
-import { createZaloMessageHandler } from '@/infrastructure/browser/zalo-handlers';
-import { socialDomEventMessageSchema } from '@/infrastructure/messaging';
+import { verifySocialDomScope } from '@/infrastructure/browser/social-dom-scope';
+import { createFacebookMessageHandler, DEFAULT_FACEBOOK_CONFIG, FACEBOOK_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/facebook-handlers';
+import { createTelegramMessageHandler, DEFAULT_TELEGRAM_CONFIG, TELEGRAM_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/telegram-handlers';
+import { createZaloMessageHandler, DEFAULT_ZALO_CONFIG, ZALO_CONFIG_STORAGE_KEY } from '@/infrastructure/browser/zalo-handlers';
+import {
+  facebookConfigPersistedSchema,
+  socialDomEventMessageSchema,
+  telegramConfigPersistedSchema,
+  zaloConfigPersistedSchema,
+} from '@/infrastructure/messaging';
 import {
   COLLECTION_ALARM_NAME,
   ChromeAlarmScheduler,
@@ -54,6 +64,7 @@ import {
   DexieOutboxRepository,
   DexieRecordVersionRepository,
   DexieSettingsRepository,
+  DexieSocialQuarantineRepository,
   DexieSourceStateRepository,
   FinancialCollectorDatabase,
   RecordPersistenceService,
@@ -82,6 +93,10 @@ export default defineBackground(() => {
   const sourceStateRepository = new DexieSourceStateRepository(database);
   const runRepository = new DexieCollectionRunRepository(database);
   const settingsRepository = new DexieSettingsRepository(database);
+  const socialQuarantineRepository = new DexieSocialQuarantineRepository(
+    database,
+    hashService,
+  );
   const outboxRepository = new DexieOutboxRepository(database);
   const deliveryStateRepository = new DexieDeliveryStateRepository(database);
   const exportBatchRepository = new DexieExportBatchRepository(database);
@@ -112,6 +127,7 @@ export default defineBackground(() => {
   const worker = new SourceWorker({
     registry,
     persistence: persistenceService,
+    quarantine: socialQuarantineRepository,
     checkpointRepository,
     sourceStateRepository,
     runRepository,
@@ -161,6 +177,67 @@ export default defineBackground(() => {
   const socialIngestor = new BoundedSocialEventIngestor({
     targetRegistry: socialTargetRegistry,
     persistence: persistenceService,
+    quarantine: socialQuarantineRepository,
+    authorizeAtCommit: async (record) => {
+      const status = await lifecycle.getStatus();
+      if (status.desiredState !== 'running' || record.source === 'zalo') {
+        return false;
+      }
+      const config = record.source === 'facebook'
+        ? await settingsRepository.getOrDefault(
+            'facebook.config',
+            facebookConfigPersistedSchema,
+            { enabled: true, targets: [], lastSuccessfulAt: null },
+          )
+        : await settingsRepository.getOrDefault(
+            'telegram.config',
+            telegramConfigPersistedSchema,
+            {
+              enabled: true,
+              methodPreference: 'hybrid',
+              targets: [],
+              lastSuccessfulAt: null,
+            },
+          );
+      return config.enabled && config.targets.some((target) =>
+        target.containerId === record.containerId &&
+        target.enabled &&
+        target.scopeVerified &&
+        target.permissionStatus === 'authorized' &&
+        target.preferredMethod === record.collectionMethod,
+      );
+    },
+    transactionalAuthorizationCheck: (record) => async () => {
+      if (record.source === 'zalo') {
+        return false;
+      }
+      const globalState = await settingsRepository.getOrDefault(
+        COLLECTION_DESIRED_STATE_KEY,
+        desiredCollectionStateSchema,
+        'running',
+      );
+      if (globalState !== 'running') {
+        return false;
+      }
+      const config = record.source === 'facebook'
+        ? await settingsRepository.getOrDefault(
+            FACEBOOK_CONFIG_STORAGE_KEY,
+            facebookConfigPersistedSchema,
+            DEFAULT_FACEBOOK_CONFIG,
+          )
+        : await settingsRepository.getOrDefault(
+            TELEGRAM_CONFIG_STORAGE_KEY,
+            telegramConfigPersistedSchema,
+            DEFAULT_TELEGRAM_CONFIG,
+          );
+      return config.enabled && config.targets.some((target) =>
+        target.containerId === record.containerId &&
+        target.enabled &&
+        target.scopeVerified &&
+        target.permissionStatus === 'authorized' &&
+        target.preferredMethod === record.collectionMethod,
+      );
+    },
   });
   const telegramTokenStore = new TelegramSessionTokenStore();
   const telegramClient = new TelegramBotClient({
@@ -232,88 +309,116 @@ export default defineBackground(() => {
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const parsedSocial = socialDomEventMessageSchema.safeParse(message);
     if (parsedSocial.success) {
-      const { source, containerId, events } = parsedSocial.data.payload;
-      const fromTelegramTab =
-        source === 'telegram' &&
-        containerId.startsWith('-') &&
-        sender.id === browser.runtime.id &&
-        typeof sender.url === 'string' &&
-        sender.url.startsWith('https://web.telegram.org/');
-      const fromFacebookTab =
-        source === 'facebook' &&
-        sender.id === browser.runtime.id &&
-        typeof sender.url === 'string' &&
-        sender.url.startsWith('https://www.facebook.com/');
-      const fromZaloTab =
-        source === 'zalo' &&
-        containerId.startsWith('g') &&
-        sender.id === browser.runtime.id &&
-        typeof sender.url === 'string' &&
-        sender.url.startsWith('https://chat.zalo.me/');
+      const payload = parsedSocial.data.payload;
+      const verifiedScope = verifySocialDomScope(payload, sender, browser.runtime.id);
 
-      if (fromTelegramTab || fromFacebookTab || fromZaloTab) {
+      if (verifiedScope) {
         void initializeDatabase(database)
-          .then(() => {
-            if (fromTelegramTab) {
-              socialTargetRegistry.register({
-                source: 'telegram',
-                containerId,
-                containerType: containerId.startsWith('-100')
-                  ? 'channel'
-                  : 'group',
-                displayName: events[0]?.containerName ?? containerId,
-                enabled: true,
-                preferredMethod: 'dom',
-                permissionStatus: 'authorized',
-                collectionStatus: 'collecting',
-              });
-            } else if (fromZaloTab) {
-              socialTargetRegistry.register({
-                source: 'zalo',
-                containerId,
-                containerType: 'group',
-                displayName: events[0]?.containerName ?? containerId,
-                enabled: true,
-                preferredMethod: 'dom',
-                permissionStatus: 'authorized',
-                collectionStatus: 'collecting',
-              });
-            } else {
-              socialTargetRegistry.register({
-                source: 'facebook',
-                containerId,
-                containerType: sender.url?.includes('/groups/')
-                  ? 'group'
-                  : 'page',
-                displayName: events[0]?.containerName ?? containerId,
-                enabled: true,
-                preferredMethod: 'dom',
-                permissionStatus: 'authorized',
-                collectionStatus: 'collecting',
-              });
+          .then(async () => {
+            const [facebookConfig, telegramConfig, zaloConfig] = await Promise.all([
+              settingsRepository.getOrDefault(
+                FACEBOOK_CONFIG_STORAGE_KEY,
+                facebookConfigPersistedSchema,
+                DEFAULT_FACEBOOK_CONFIG,
+              ),
+              settingsRepository.getOrDefault(
+                TELEGRAM_CONFIG_STORAGE_KEY,
+                telegramConfigPersistedSchema,
+                DEFAULT_TELEGRAM_CONFIG,
+              ),
+              settingsRepository.getOrDefault(
+                ZALO_CONFIG_STORAGE_KEY,
+                zaloConfigPersistedSchema,
+                DEFAULT_ZALO_CONFIG,
+              ),
+            ]);
+            const sourceEnabled =
+              payload.source === 'facebook'
+                ? facebookConfig.enabled
+                : payload.source === 'telegram'
+                  ? telegramConfig.enabled
+                  : zaloConfig.enabled;
+            socialTargetRegistry.replaceSource('facebook', facebookConfig.targets, facebookConfig.enabled);
+            socialTargetRegistry.replaceSource('telegram', telegramConfig.targets, telegramConfig.enabled);
+            socialTargetRegistry.replaceSource('zalo', zaloConfig.targets, zaloConfig.enabled);
+            const globalStatus = await lifecycle.getStatus();
+            if (globalStatus.desiredState !== 'running') {
+              throw new Error('COLLECTION_DISABLED');
+            }
+            if (!sourceEnabled) {
+              throw new Error('SOURCE_DISABLED');
+            }
+            const originPattern =
+              payload.source === 'facebook'
+                ? 'https://www.facebook.com/*'
+                : payload.source === 'telegram'
+                  ? 'https://web.telegram.org/*'
+                  : 'https://chat.zalo.me/*';
+            if (
+              !(await browser.permissions.contains({
+                origins: [originPattern],
+              }))
+            ) {
+              throw new Error('BROWSER_PERMISSION_REQUIRED');
+            }
+            const target = socialTargetRegistry.get(
+              payload.source,
+              payload.containerId,
+            );
+            if (
+              !target ||
+              (verifiedScope.containerType !== null && target.containerType !== verifiedScope.containerType) ||
+              !socialTargetRegistry.isAuthorizedForMethod(payload.source, payload.containerId, 'dom')
+            ) {
+              throw new Error('SCOPE_NOT_ALLOWED');
             }
             return socialIngestor.ingest(
-              events,
-              source,
+              payload.events,
+              payload.source,
               'dom',
               new Date().toISOString(),
+              payload.containerId,
             );
           })
           .then((result) => {
+            if (
+              result.failedCount > 0 ||
+              result.errors.some((error) =>
+                error.category === 'PERMISSION_DENIED' || error.retryable,
+              )
+            ) {
+              sendResponse({ ok: false, error: { code: 'INGEST_FAILED' } });
+              return;
+            }
             sendResponse({
               ok: true,
               data: {
+                receivedCount: result.receivedCount,
                 acceptedCount: result.acceptedCount,
                 rejectedCount: result.rejectedCount,
+                quarantinedCount: result.quarantinedCount,
                 duplicateCount: result.duplicateCount,
                 insertedCount: result.insertedCount,
                 updatedCount: result.updatedCount,
                 unchangedCount: result.unchangedCount,
+                failedCount: result.failedCount,
               },
             });
           })
-          .catch(() => {
-            sendResponse({ ok: false, error: { code: 'INGEST_FAILED' } });
+          .catch((error: unknown) => {
+            sendResponse({
+              ok: false,
+              error: {
+                code:
+                  error instanceof Error &&
+                  (error.message === 'COLLECTION_DISABLED' ||
+                    error.message === 'SCOPE_NOT_ALLOWED' ||
+                    error.message === 'SOURCE_DISABLED' ||
+                    error.message === 'BROWSER_PERMISSION_REQUIRED')
+                    ? error.message
+                    : 'INGEST_FAILED',
+              },
+            });
           });
         return true;
       }

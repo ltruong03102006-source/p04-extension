@@ -1,0 +1,160 @@
+import { buildSocialStableKey, socialRecordSchema, type SocialRecord, type SocialSourceId } from '@/core/contracts';
+
+export const SOCIAL_QUALITY_POLICY_VERSION = 2;
+
+export type SocialQualityReason =
+  | 'INVALID_RECORD_SCHEMA'
+  | 'INVALID_SOURCE_PROVENANCE'
+  | 'MISSING_IDENTITY'
+  | 'UNVERIFIED_IDENTITY'
+  | 'IDENTITY_CONFLICT'
+  | 'EMPTY_CONTENT'
+  | 'UI_NOISE_DETECTED'
+  | 'UNVERIFIED_PARENT'
+  | 'PARENT_MISMATCH'
+  | 'INVALID_TIMESTAMP'
+  | 'SENSITIVE_METADATA';
+
+export interface SocialQualityContext {
+  readonly source: SocialSourceId;
+  readonly scopeId: string;
+  readonly runId: string | null;
+  readonly evaluatedAt: string;
+}
+
+export interface SocialQualityResult {
+  readonly decision: 'accepted' | 'rejected' | 'quarantined';
+  readonly sourceId: SocialSourceId;
+  readonly scopeId: string;
+  readonly runId: string | null;
+  readonly recordReference: string | null;
+  readonly reasons: readonly SocialQualityReason[];
+  readonly policyVersion: number;
+  readonly evaluatedAt: string;
+  readonly record: SocialRecord | null;
+}
+
+const UI_LABELS = new Set([
+  'thích', 'bình luận', 'chia sẻ', 'phản hồi', 'xem thêm',
+  'xem tất cả bình luận', 'đang tải', 'gửi tin nhắn',
+  'like', 'comment', 'share', 'see more', 'reply',
+]);
+
+const visibleText = (value: string | null): string =>
+  (value ?? '').replace(/[\u200B-\u200F\uFEFF\u2060]/g, '').trim();
+
+const isValidMediaUrl = (value: unknown): boolean => {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+};
+
+const hasMediaEvidence = (record: SocialRecord): boolean => {
+  const imageUrls = record.metadata['imageUrls'];
+  if (Array.isArray(imageUrls) && imageUrls.length > 0) {
+    return imageUrls.some(isValidMediaUrl);
+  }
+  return record.metadata['hasMedia'] === true;
+};
+
+const hasSensitiveKey = (value: unknown): boolean => {
+  if (Array.isArray(value)) {
+    return value.some(hasSensitiveKey);
+  }
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  return Object.entries(value).some(([key, nested]) =>
+    /^(cookie|cookies|authorization|access_?token|session_?token|password|secret|api_?key)$/i.test(key) ||
+    hasSensitiveKey(nested),
+  );
+};
+
+export class SocialDataQualityGate {
+  evaluate(candidate: unknown, context: SocialQualityContext): SocialQualityResult {
+    const parsed = socialRecordSchema.safeParse(candidate);
+    const record = parsed.success ? parsed.data : null;
+    const reasons: SocialQualityReason[] = [];
+    let decision: SocialQualityResult['decision'] = 'accepted';
+
+    if (!record) {
+      reasons.push('INVALID_RECORD_SCHEMA');
+      decision = 'rejected';
+    } else {
+      if (record.source !== context.source || record.containerId !== context.scopeId) {
+        reasons.push('INVALID_SOURCE_PROVENANCE');
+        decision = 'rejected';
+      }
+      if (visibleText(record.externalId).length === 0) {
+        reasons.push('MISSING_IDENTITY');
+        if (decision !== 'rejected') decision = 'quarantined';
+      } else if (record.identityConfidence !== 'high') {
+        reasons.push('UNVERIFIED_IDENTITY');
+        if (decision !== 'rejected') decision = 'quarantined';
+      } else if (record.id !== buildSocialStableKey(record)) {
+        reasons.push('IDENTITY_CONFLICT');
+        if (decision !== 'rejected') decision = 'quarantined';
+      }
+      const content = visibleText(record.content);
+      if (hasSensitiveKey(record.metadata)) {
+        reasons.push('SENSITIVE_METADATA');
+        decision = 'rejected';
+      }
+      if (content.length === 0 && !hasMediaEvidence(record)) {
+        reasons.push('EMPTY_CONTENT');
+        decision = 'rejected';
+      }
+      const role = record.metadata['elementRole'];
+      if (
+        typeof role === 'string' &&
+        (role === 'navigation' || role === 'button' || role === 'status') &&
+        UI_LABELS.has(content.toLocaleLowerCase())
+      ) {
+        reasons.push('UI_NOISE_DETECTED');
+        decision = 'rejected';
+      }
+      if (record.parentId !== null) {
+        const parentType = record.parentId.split(':')[1] ?? '';
+        const prefix = `${record.source}:${parentType}:${record.containerId}:`;
+        if (
+          record.parentId === record.id ||
+          !record.parentId.startsWith(prefix)
+        ) {
+          reasons.push('PARENT_MISMATCH');
+          decision = 'rejected';
+        } else if (
+          (parentType !== 'post' && parentType !== 'comment' && parentType !== 'message') ||
+          visibleText(record.parentId.slice(prefix.length)).length === 0 ||
+          record.parentId.slice(prefix.length) === 'unresolved'
+        ) {
+          reasons.push('UNVERIFIED_PARENT');
+          if (decision !== 'rejected') decision = 'quarantined';
+        }
+      } else if (record.type === 'comment') {
+        reasons.push('UNVERIFIED_PARENT');
+        if (decision !== 'rejected') decision = 'quarantined';
+      }
+      if (record.publishedAt !== null &&
+        Date.parse(record.publishedAt) > Date.parse(context.evaluatedAt) + 86_400_000) {
+        reasons.push('INVALID_TIMESTAMP');
+        if (decision !== 'rejected') decision = 'quarantined';
+      }
+    }
+
+    return {
+      decision,
+      sourceId: context.source,
+      scopeId: context.scopeId,
+      runId: context.runId,
+      recordReference: record?.externalId ?? null,
+      reasons,
+      policyVersion: SOCIAL_QUALITY_POLICY_VERSION,
+      evaluatedAt: context.evaluatedAt,
+      record,
+    };
+  }
+}

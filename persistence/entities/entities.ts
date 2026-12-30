@@ -50,6 +50,21 @@ export interface SourceEntity {
   readonly updatedAt: string;
 }
 
+export interface SocialQuarantineEntity {
+  readonly quarantineId: string;
+  readonly sourceId: string;
+  readonly scopeId: string;
+  readonly collectionMethod: string;
+  readonly candidateReference: string | null;
+  readonly contentPreview: string | null;
+  readonly reasons: readonly string[];
+  readonly policyVersion: number;
+  readonly firstObservedAt: string;
+  readonly lastObservedAt: string;
+  readonly observationCount: number;
+  readonly reviewStatus: 'pending';
+}
+
 export interface SettingEntity {
   readonly key: string;
   readonly value: JsonValue;
@@ -79,6 +94,10 @@ export interface SourceStateEntity {
 export interface CollectionRunMetricsEntity {
   readonly discoveredCount: number;
   readonly fetchedCount: number;
+  readonly receivedCount?: number;
+  readonly acceptedCount?: number;
+  readonly rejectedCount?: number;
+  readonly quarantinedCount?: number;
   readonly insertedCount: number;
   readonly updatedCount: number;
   readonly unchangedCount: number;

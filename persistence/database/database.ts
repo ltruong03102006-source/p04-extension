@@ -9,6 +9,7 @@ import type {
   RecordIdentityEntity,
   RecordVersionEntity,
   SettingEntity,
+  SocialQuarantineEntity,
   SourceEntity,
   SourceStateEntity,
 } from '../entities/entities';
@@ -27,6 +28,7 @@ export class FinancialCollectorDatabase extends Dexie {
   outbox!: Table<OutboxEventEntity, string>;
   deliveries!: Table<DeliveryStateEntity, [string, string]>;
   exportBatches!: Table<ExportBatchEntity, string>;
+  socialQuarantine!: Table<SocialQuarantineEntity, string>;
 
   constructor(databaseName: string = DATABASE_NAME) {
     super(databaseName);
@@ -52,7 +54,7 @@ export class FinancialCollectorDatabase extends Dexie {
       sourceStates: '[sourceId+scopeId], sourceId, nextRunAt, leaseOwnerId',
       collectionRuns: 'runId, sourceId, [sourceId+scopeId], status, startedAt',
     });
-    this.version(DATABASE_SCHEMA_VERSION).stores({
+    this.version(3).stores({
       records:
         'id, sourceId, type, publishedAt, firstCollectedAt, lastCollectedAt, [sourceId+type], [sourceId+publishedAt]',
       recordIdentities:
@@ -68,6 +70,9 @@ export class FinancialCollectorDatabase extends Dexie {
       deliveries:
         '[eventId+sinkId], sinkId, status, batchId, nextRetryAt, leaseOwnerId',
       exportBatches: 'batchId, sinkId, status, createdAt, downloadId',
+    });
+    this.version(DATABASE_SCHEMA_VERSION).stores({
+      socialQuarantine: 'quarantineId, sourceId, scopeId, lastObservedAt, reviewStatus',
     });
   }
 }

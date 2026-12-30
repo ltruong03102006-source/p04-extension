@@ -12,6 +12,7 @@ import {
   type SourceStatus,
 } from '@/core/contracts';
 import { isoUtcTimestampSchema } from '@/core/validation';
+import type { SocialQualityResult } from '../social/social-quality-gate';
 
 export const accessStatusSchema = z.enum([
   'supported',
@@ -93,6 +94,11 @@ export interface SourceAdapter {
   getHealth(): Promise<SourceHealth>;
   collect(context: CollectionContext): Promise<CollectionPageResult>;
   normalize(rawRecord: RawSourceRecord): FinancialRecord;
+  evaluateQuality?(
+    rawRecord: RawSourceRecord,
+    runId: string | null,
+    evaluatedAt: string,
+  ): SocialQualityResult;
 }
 
 export interface DiscoverableSourceAdapter extends SourceAdapter {

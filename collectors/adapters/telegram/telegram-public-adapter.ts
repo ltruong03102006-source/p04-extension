@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   RECORD_SCHEMA_VERSION,
+  SOCIAL_RECORD_SCHEMA_VERSION,
+  buildSocialStableKey,
   financialRecordSchema,
   type FinancialRecord,
   type RawSourceRecord,
@@ -15,9 +17,9 @@ import type {
   SourceHealth,
 } from '../../contracts';
 import { TELEGRAM_SOURCE_ID } from './telegram-bot-client';
+import { SocialDataQualityGate, type SocialQualityResult } from '../../social/social-quality-gate';
 import {
   TELEGRAM_PUBLIC_BASE_URL,
-  TELEGRAM_PUBLIC_CHANNELS,
   parseTelegramPublicChannelHtml,
 } from './telegram-public-parser';
 
@@ -68,9 +70,10 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
   private readonly perChannelLimit: number;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => string;
+  private readonly qualityGate = new SocialDataQualityGate();
 
   constructor(options: TelegramPublicSourceAdapterOptions = {}) {
-    this.channels = options.channels ?? TELEGRAM_PUBLIC_CHANNELS;
+    this.channels = options.channels ?? [];
     this.perChannelLimit = Math.max(1, Math.min(20, options.perChannelLimit ?? 3));
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? (() => new Date().toISOString());
@@ -89,7 +92,10 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
     const collected: RawSourceRecord[] = [];
     let lastError: unknown = null;
 
-    for (const channel of this.channels) {
+    const scopedChannels = this.channels.filter(
+      (channel) => channel === context.scopeId,
+    );
+    for (const channel of scopedChannels) {
       if (context.signal.aborted) {
         break;
       }
@@ -166,6 +172,71 @@ export class TelegramPublicSourceAdapter implements SourceAdapter {
       nextCursor: null,
       hasMore: false,
     };
+  }
+
+  evaluateQuality(
+    rawRecord: RawSourceRecord,
+    runId: string | null,
+    evaluatedAt: string,
+  ): SocialQualityResult {
+    const parsed = telegramPublicPayloadSchema.safeParse(rawRecord.rawPayload);
+    const scopeId = rawRecord.scopeId;
+    const context = { source: 'telegram' as const, scopeId, runId, evaluatedAt };
+    if (!parsed.success) {
+      return this.qualityGate.evaluate(null, context);
+    }
+    const payload = parsed.data;
+    const candidate = {
+      id: buildSocialStableKey({
+        source: 'telegram',
+        type: 'post',
+        containerId: payload.channelUsername,
+        externalId: payload.externalId,
+      }),
+      schemaVersion: SOCIAL_RECORD_SCHEMA_VERSION,
+      source: 'telegram',
+      type: 'post',
+      externalId: payload.externalId,
+      containerId: payload.channelUsername,
+      containerName: payload.channelTitle,
+      content: payload.content,
+      parentId: null,
+      rootId: payload.postId,
+      publishedAt: payload.publishedAt,
+      updatedAt: null,
+      collectedAt: rawRecord.collectedAt,
+      sourceUrl: payload.canonicalUrl,
+      collectionMethod: 'official-api',
+      identityConfidence: 'high',
+      metadata: {
+        collectionStrategy: 'public-preview',
+        hasMedia: payload.imageUrls.length > 0,
+        imageUrls: payload.imageUrls,
+      },
+    };
+    const result = this.qualityGate.evaluate(candidate, context);
+    const expectedExternalId = `${scopeId}/${payload.postId}`;
+    const expectedUrl = `${TELEGRAM_PUBLIC_BASE_URL}/${expectedExternalId}`;
+    if (
+      !this.channels.includes(scopeId) ||
+      !/^\d+$/.test(payload.postId) ||
+      payload.channelUsername !== scopeId ||
+      payload.externalId !== expectedExternalId ||
+      payload.canonicalUrl !== expectedUrl ||
+      rawRecord.sourceId !== this.id ||
+      rawRecord.reference.sourceId !== this.id ||
+      rawRecord.reference.scopeId !== scopeId ||
+      rawRecord.reference.type !== 'post' ||
+      rawRecord.reference.externalId !== expectedExternalId ||
+      rawRecord.reference.canonicalUrl !== expectedUrl
+    ) {
+      return {
+        ...result,
+        decision: 'rejected',
+        reasons: ['INVALID_SOURCE_PROVENANCE'],
+      };
+    }
+    return result;
   }
 
   normalize(rawRecord: RawSourceRecord): FinancialRecord {

@@ -17,7 +17,6 @@ export {
 export { normalizeTelegramUpdate } from './telegram-normalizer';
 export {
   TELEGRAM_PUBLIC_BASE_URL,
-  TELEGRAM_PUBLIC_CHANNELS,
   parseTelegramPublicChannelHtml,
   parseTelegramViewCount,
   type ParsedTelegramPublicPost,

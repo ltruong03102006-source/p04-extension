@@ -6,7 +6,6 @@ import {
   removeTelegramToken,
   runTelegramNow,
   saveTelegramToken,
-  setTelegramEnabled,
   setTelegramMethod,
   testTelegramConnection,
   upsertTelegramTarget,
@@ -58,20 +57,6 @@ export const TelegramSourcePanel = () => {
     setBusy(true);
     setError(null);
     const res = await getTelegramStatus();
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setStatus(res.data);
-  };
-
-  const handleToggleEnabled = async (): Promise<void> => {
-    const next = !(status?.enabled ?? false);
-    setBusy(true);
-    setError(null);
-    setInfoText(null);
-    const res = await setTelegramEnabled(next);
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
@@ -175,7 +160,7 @@ export const TelegramSourcePanel = () => {
       containerId: targetId.trim(),
       containerType: targetType,
       displayName: targetName.trim(),
-      enabled: false,
+      enabled: true,
       preferredMethod: targetMethod,
     });
     setBusy(false);
@@ -187,7 +172,7 @@ export const TelegramSourcePanel = () => {
     setTargetId('');
     setTargetName('');
     setInfoText(
-      'Đã thêm target ở trạng thái tạm tắt cho tới khi xác minh quyền truy cập.',
+      'Đã thêm target. Extension sẽ tự thu thập khi Telegram Web đang mở; Bot API có thể chạy bằng nút thu thập ngay.',
     );
   };
 
@@ -202,8 +187,6 @@ export const TelegramSourcePanel = () => {
     }
     setStatus(res.data);
   };
-
-  const enabled = status?.enabled ?? false;
 
   return (
     <section className="surface-card">
@@ -224,7 +207,7 @@ export const TelegramSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status={enabled ? 'ready' : 'disabled'} />
+        <StatusPill status="ready" />
       </div>
 
       <div className="action-row">
@@ -290,16 +273,6 @@ export const TelegramSourcePanel = () => {
           )}
 
           <div className="action-row">
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void handleToggleEnabled();
-              }}
-            >
-              {enabled ? 'Tạm tắt' : 'Bật'}
-            </button>
             <button
               type="button"
               className="btn btn-primary"

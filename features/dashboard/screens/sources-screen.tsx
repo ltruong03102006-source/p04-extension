@@ -120,6 +120,10 @@ export const SourcesScreen = ({
           .reduce((sum, r) => sum + r.metrics.insertedCount, 0);
         const types = descriptor?.capabilities.contentTypes ?? ['news'];
         const isBusy = busySourceId === src.sourceId;
+        const isSocialSource =
+          src.sourceId === 'telegram' ||
+          src.sourceId === 'facebook' ||
+          src.sourceId === 'zalo';
 
         return (
           <section key={src.sourceId} className="surface-card">
@@ -162,16 +166,18 @@ export const SourcesScreen = ({
             )}
 
             <div className="action-row">
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={isBusy}
-                onClick={() => {
-                  void handleToggle(src.sourceId, !src.enabled);
-                }}
-              >
-                {src.enabled ? 'Tắt nguồn' : 'Bật nguồn'}
-              </button>
+              {!isSocialSource && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={isBusy}
+                  onClick={() => {
+                    void handleToggle(src.sourceId, !src.enabled);
+                  }}
+                >
+                  {src.enabled ? 'Tắt nguồn' : 'Bật nguồn'}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-primary"

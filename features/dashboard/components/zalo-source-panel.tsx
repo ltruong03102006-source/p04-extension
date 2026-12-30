@@ -3,7 +3,6 @@ import type { StructuredError } from '@/core/errors';
 import {
   getZaloStatus,
   removeZaloTarget,
-  setZaloEnabled,
   upsertZaloTarget,
 } from '@/infrastructure/browser/zalo-client';
 import type { ZaloStatusData } from '@/infrastructure/messaging';
@@ -22,20 +21,6 @@ export const ZaloSourcePanel = () => {
     setBusy(true);
     setError(null);
     const res = await getZaloStatus();
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setStatus(res.data);
-  };
-
-  const handleToggleEnabled = async (): Promise<void> => {
-    const next = !(status?.enabled ?? false);
-    setBusy(true);
-    setError(null);
-    setInfoText(null);
-    const res = await setZaloEnabled(next);
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
@@ -79,8 +64,6 @@ export const ZaloSourcePanel = () => {
     setStatus(res.data);
   };
 
-  const enabled = status?.enabled ?? false;
-
   return (
     <section className="surface-card">
       <div className="card-header">
@@ -100,7 +83,7 @@ export const ZaloSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status={enabled ? 'idle' : 'disabled'} />
+        <StatusPill status="ready" />
       </div>
 
       <dl className="kv-grid">
@@ -131,16 +114,6 @@ export const ZaloSourcePanel = () => {
           }}
         >
           {busy ? 'Đang tải...' : 'Làm mới'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={busy}
-          onClick={() => {
-            void handleToggleEnabled();
-          }}
-        >
-          {enabled ? 'Tạm tắt' : 'Bật'}
         </button>
         <a
           href="https://chat.zalo.me/"

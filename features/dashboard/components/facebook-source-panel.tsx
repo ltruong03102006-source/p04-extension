@@ -3,7 +3,6 @@ import type { StructuredError } from '@/core/errors';
 import {
   getFacebookStatus,
   removeFacebookTarget,
-  setFacebookEnabled,
   upsertFacebookTarget,
 } from '@/infrastructure/browser/facebook-client';
 import type { FacebookStatusData } from '@/infrastructure/messaging';
@@ -32,20 +31,6 @@ export const FacebookSourcePanel = () => {
     setStatus(res.data);
   };
 
-  const handleToggleEnabled = async (): Promise<void> => {
-    const next = !(status?.enabled ?? false);
-    setBusy(true);
-    setError(null);
-    setInfoText(null);
-    const res = await setFacebookEnabled(next);
-    setBusy(false);
-    if (!res.ok) {
-      setError(res.error);
-      return;
-    }
-    setStatus(res.data);
-  };
-
   const handleAddTarget = async (): Promise<void> => {
     if (targetId.trim().length === 0 || targetName.trim().length === 0) {
       return;
@@ -57,7 +42,7 @@ export const FacebookSourcePanel = () => {
       containerId: targetId.trim(),
       containerType: targetType,
       displayName: targetName.trim(),
-      enabled: false,
+      enabled: true,
     });
     setBusy(false);
     if (!res.ok) {
@@ -68,7 +53,7 @@ export const FacebookSourcePanel = () => {
     setTargetId('');
     setTargetName('');
     setInfoText(
-      'Đã thêm Page/Group ở trạng thái tạm tắt (authorization_required).',
+      'Đã thêm Page/Group. Extension sẽ tự thu thập khi bạn mở trang hoặc nhóm đó trên Facebook.',
     );
   };
 
@@ -83,8 +68,6 @@ export const FacebookSourcePanel = () => {
     }
     setStatus(res.data);
   };
-
-  const enabled = status?.enabled ?? false;
 
   return (
     <section className="surface-card">
@@ -105,7 +88,7 @@ export const FacebookSourcePanel = () => {
             </span>
           </div>
         </div>
-        <StatusPill status={enabled ? 'ready' : 'disabled'} />
+        <StatusPill status="ready" />
       </div>
 
       <dl className="kv-grid">
@@ -136,16 +119,6 @@ export const FacebookSourcePanel = () => {
           }}
         >
           {busy ? 'Đang tải...' : 'Làm mới'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          disabled={busy}
-          onClick={() => {
-            void handleToggleEnabled();
-          }}
-        >
-          {enabled ? 'Tạm tắt' : 'Bật'}
         </button>
         <a
           href="https://www.facebook.com/"
